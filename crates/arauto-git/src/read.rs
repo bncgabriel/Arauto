@@ -130,22 +130,28 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
 
-    /// Repositórios de `fixtures/gen.sh`, gerados uma vez por execução de testes.
-    pub(crate) fn fixture(name: &str) -> PathBuf {
+    const FORMATS: [&str; 2] = ["sha1", "sha256"];
+
+    /// Repositórios de `fixtures/gen.sh` no formato pedido, gerados uma vez
+    /// por execução de testes.
+    pub(crate) fn fixture(format: &str, name: &str) -> PathBuf {
         static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        let out = GENERATED.get_or_init(|| {
+        let base = GENERATED.get_or_init(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let out = std::env::temp_dir().join(format!("arauto-fixtures-{}", std::process::id()));
-            let status = Command::new("bash")
-                .arg(root.join("fixtures/gen.sh"))
-                .arg(&out)
-                .stdout(std::process::Stdio::null())
-                .status()
-                .expect("bash para gerar fixtures");
-            assert!(status.success(), "fixtures/gen.sh falhou");
-            out
+            let base = std::env::temp_dir().join(format!("arauto-fixtures-{}", std::process::id()));
+            for format in FORMATS {
+                let status = Command::new("bash")
+                    .arg(root.join("fixtures/gen.sh"))
+                    .arg(base.join(format))
+                    .env("ARAUTO_OBJECT_FORMAT", format)
+                    .stdout(std::process::Stdio::null())
+                    .status()
+                    .expect("bash para gerar fixtures");
+                assert!(status.success(), "fixtures/gen.sh ({format}) falhou");
+            }
+            base
         });
-        out.join(name)
+        base.join(format).join(name)
     }
 
     fn git_log(dir: &Path, args: &[&str]) -> Vec<String> {
@@ -161,8 +167,8 @@ mod tests {
             .collect()
     }
 
-    fn walk(name: &str) -> (gix::Repository, History) {
-        let repo = open_repo(&fixture(name)).unwrap();
+    fn walk(format: &str, name: &str) -> (gix::Repository, History) {
+        let repo = open_repo(&fixture(format, name)).unwrap();
         let tips: Vec<_> = ref_tips(&repo)
             .unwrap()
             .into_iter()
@@ -174,11 +180,13 @@ mod tests {
 
     #[test]
     fn matches_git_date_order() {
-        for name in ["linear", "merges", "octopus", "detached", "submodule"] {
-            let (_, h) = walk(name);
+        for (format, name) in FORMATS.iter().flat_map(|f| {
+            ["linear", "merges", "octopus", "detached", "submodule"].map(move |n| (*f, n))
+        }) {
+            let (_, h) = walk(format, name);
             let ours: Vec<String> = h.iter().map(|(id, _)| id.to_string()).collect();
             let theirs = git_log(
-                &fixture(name),
+                &fixture(format, name),
                 &["log", "--date-order", "--format=%H", "--all", "HEAD"],
             );
             assert_eq!(ours.len(), theirs.len(), "{name}: quantidade");
@@ -196,27 +204,37 @@ mod tests {
 
     #[test]
     fn tips_include_detached_head_and_tags() {
-        let repo = open_repo(&fixture("detached")).unwrap();
-        let tips = ref_tips(&repo).unwrap();
-        assert!(tips.iter().any(|t| t.name == "HEAD"));
-        let repo = open_repo(&fixture("linear")).unwrap();
-        assert!(
-            ref_tips(&repo)
-                .unwrap()
-                .iter()
-                .any(|t| t.name == "refs/tags/v1.0")
-        );
+        for format in FORMATS {
+            let repo = open_repo(&fixture(format, "detached")).unwrap();
+            let tips = ref_tips(&repo).unwrap();
+            assert!(tips.iter().any(|t| t.name == "HEAD"));
+            let repo = open_repo(&fixture(format, "linear")).unwrap();
+            let tips = ref_tips(&repo).unwrap();
+            assert!(tips.iter().any(|t| t.name == "refs/tags/v1.0"));
+        }
     }
 
     #[test]
     fn octopus_keeps_all_parents() {
-        let (_, h) = walk("octopus");
-        assert_eq!(h.parents(0).len(), 4);
+        for format in FORMATS {
+            let (_, h) = walk(format, "octopus");
+            assert_eq!(h.parents(0).len(), 4);
+        }
     }
 
     #[test]
     fn graph_layout_snapshot_of_merges_fixture() {
-        let (repo, h) = walk("merges");
+        let sha1 = render_layout("sha1", "merges");
+        assert_eq!(
+            render_layout("sha256", "merges"),
+            sha1,
+            "layout igual nos dois formatos"
+        );
+        insta::assert_snapshot!(sha1);
+    }
+
+    fn render_layout(format: &str, name: &str) -> String {
+        let (repo, h) = walk(format, name);
         let rows = arauto_graph::layout(h.iter());
         let width = rows
             .iter()
@@ -242,7 +260,7 @@ mod tests {
             let cells: String = cells.iter().flat_map(|c| [*c, ' ']).collect();
             out.push_str(&format!("{cells}{subject}\n"));
         }
-        insta::assert_snapshot!(out);
+        out
     }
 
     #[test]

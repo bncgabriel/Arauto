@@ -2,9 +2,11 @@
 # Gera os repositórios de teste em fixtures/out/. Determinístico: autor, datas
 # e mensagens fixos, então os SHAs são iguais em toda máquina (Linux e Git Bash
 # no Windows). Uso: fixtures/gen.sh [destino]
+# Formato de hash: ARAUTO_OBJECT_FORMAT=sha1 (padrão) ou sha256.
 set -euo pipefail
 
 OUT="${1:-$(cd "$(dirname "$0")" && pwd)/out}"
+FORMAT="${ARAUTO_OBJECT_FORMAT:-sha1}"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -32,7 +34,7 @@ merge() {
   g merge -q --no-ff --no-edit "$@"
 }
 
-new_repo() { mkdir -p "$OUT/$1"; cd "$OUT/$1"; g init -q; }
+new_repo() { mkdir -p "$OUT/$1"; cd "$OUT/$1"; g init -q --object-format="$FORMAT"; }
 
 # 1. linear: 50 commits numa branch só.
 ( new_repo linear
@@ -79,5 +81,5 @@ new_repo() { mkdir -p "$OUT/$1"; cd "$OUT/$1"; g init -q; }
   g merge -q theirs >/dev/null 2>&1 || true
   test -f .git/MERGE_HEAD )
 
-echo "fixtures geradas em $OUT:"
+echo "fixtures ($FORMAT) geradas em $OUT:"
 ls "$OUT"

@@ -42,6 +42,7 @@ Regra de dependência: `core` ← `git`, `graph`, `store`, `forge` ← `src-taur
 - **Fila de operações (`arauto-core::jobs`):** tokio; por repositório, escrita é serial e leitura é paralela; cada job tem id, tipo, progresso, cancelamento; emite eventos `job://progress|done|failed`. A UI mostra a fila num painel único.
 - **Runner do git (`arauto-git::cli`):** `tokio::process` com `LC_ALL=C`, `GIT_OPTIONAL_LOCKS=0` em leituras, `--porcelain=v2 -z` sempre que existir, `--progress` lido do stderr em streaming. Prompts de credencial/SSH via `GIT_ASKPASS`/`SSH_ASKPASS` apontando para o próprio binário em modo helper, que repassa a pergunta para um diálogo na UI. Checagem de versão mínima 2.34 na inicialização.
 - **Erros:** `thiserror` nos crates, um `AppError` serializável com código + mensagem + ação sugerida; logs com `tracing` e filtro que remove tokens/URLs com credenciais.
+- **SHA-1 e SHA-256:** o GitHub já cria repositórios SHA-256 (o próprio repositório do Arauto é um). Todo id de objeto tem tamanho variável (20 ou 32 bytes; 40 ou 64 caracteres) no SQLite, no IPC binário, na interface (colunas, busca por prefixo, links) e nos modelos das APIs. As fixtures são geradas nos dois formatos e os testes de leitura rodam em ambos.
 - **Eventos do repo:** watcher (`notify` + debounce 150 ms, ignorando `.git/objects`) → serviço do repo invalida status/refs → evento `repo://changed` com o que mudou.
 
 ---
@@ -69,7 +70,7 @@ Ordem de construção (do risco maior para o menor):
 6. **Diff:** gix + `imara-diff` no Rust gerando hunks; CodeMirror 6 na UI; arquivos binários e grandes com corte e aviso.
 7. **Produtividade:** command palette (busca aproximada, ex. `fuzzysort`), registro central de atalhos, temas por tokens CSS (claro, escuro, personalizado via JSON).
 
-**Pronto quando:** cache < 300 ms; kernel Linux (≥ 100 mil commits) < 2 s na primeira abertura; rolagem a 60 fps (medido com Performance panel e um teste automatizado de frame time); snapshots do grafo estáveis.
+**Pronto quando:** cache < 300 ms; kernel Linux (≥ 100 mil commits) < 2 s na primeira abertura; rolagem a 60 fps (medido com Performance panel e um teste automatizado de frame time); snapshots do grafo estáveis; tudo verificado em repositórios SHA-1 e SHA-256.
 
 ## F2 — Escrita (semanas 10–17) · 10 funcionalidades
 
@@ -93,7 +94,7 @@ Ordem de construção (do risco maior para o menor):
 4. **Trait `Forge`** com métodos de alto nível (`list_prs`, `create_pr`, `update_pr`, `merge`, `list_checks`, `list_issues`, `form_options`…) e tipos neutros (`ChangeRequest`, `Review`, `Check`, `Issue`). Adaptador GitHub (REST + `graphql_client` para auto-merge e consultas agregadas) e GitLab (REST v4).
 5. **Criar PR/MR:** formulário único com opções carregadas da API (milestones incluindo grupos ancestrais no GitLab, labels, membros, times), templates, draft, última escolha por repo. No GitHub, criação em 3 chamadas retornando `CreateOutcome { pr, failed_fields }`; UI mostra campo não aplicado + "tentar de novo". Campos sem suporte na versão ficam ocultos; sem permissão aparecem com o motivo.
 6. **Painel de PR/MR:** ver, editar, comentar, aprovar, merge (squash/rebase/remover branch), auto-merge; CI (checks/statuses no GitHub, pipelines/jobs no GitLab); issues com filtro e "criar branch a partir da issue"; selo de PR/CI no commit de topo de cada branch no grafo.
-7. **Testes:** `wiremock` com respostas JSON gravadas para GitHub.com, GHE.com e GHES (sem instância real disponível); GitLab CE em Docker em duas versões (17.1 e atual) no `nightly.yml`; matriz de testes de detecção de URL.
+7. **Testes:** `wiremock` com respostas JSON gravadas para GitHub.com, GHE.com e GHES (sem instância real disponível); GitLab CE em Docker em duas versões (17.1 e atual) no `nightly.yml`; matriz de testes de detecção de URL; verificar o suporte do GitLab a projetos SHA-256 e, onde faltar, mostrar o motivo em vez de falhar.
 
 **Pronto quando:** o mesmo roteiro manual (login → criar PR/MR com todos os campos → revisar → merge) passa em GitHub.com, GitLab.com e GitLab CE self-hosted; nenhum token aparece em arquivo ou log (teste que grepa logs/cache); funciona atrás de proxy com CA própria (teste com mitmproxy).
 
