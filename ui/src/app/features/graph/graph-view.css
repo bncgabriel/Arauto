@@ -91,3 +91,12 @@
   font-family: ui-monospace, monospace;
   font-size: 12px;
 }
+
+.ref.draggable {
+  cursor: grab;
+}
+
+.ref.drop-target {
+  outline: 1px dashed var(--lane-0);
+  outline-offset: 1px;
+}

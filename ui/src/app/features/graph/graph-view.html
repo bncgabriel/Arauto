@@ -21,9 +21,21 @@
       >
         <span class="summary">
           @for (ref of item.row.refs; track ref) {
-            <span class="ref" [class.current]="ref === store.currentBranch() || ref === 'HEAD'">{{
-              ref
-            }}</span>
+            <span
+              class="ref"
+              [class.current]="ref === store.currentBranch() || ref === 'HEAD'"
+              [class.draggable]="drag.isBranch(ref)"
+              [class.drop-target]="drag.accepts(ref)"
+              [attr.draggable]="drag.isBranch(ref) ? 'true' : null"
+              [attr.title]="
+                drag.isLocal(ref) ? 'Arraste outra branch até aqui para fazer merge' : null
+              "
+              (dragstart)="drag.start($event, ref)"
+              (dragend)="drag.end()"
+              (dragover)="drag.over($event, ref)"
+              (drop)="drag.drop($event, ref)"
+              >{{ ref }}</span
+            >
           }
           {{ item.row.summary }}
         </span>

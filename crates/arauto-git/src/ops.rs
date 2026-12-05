@@ -175,6 +175,48 @@ pub async fn merge(git: &GitCli, repo: &Path, rev: &str) -> Result<(), AppError>
         .map(drop)
 }
 
+/// Merge de `source` em `target`, como ao arrastar uma branch sobre outra.
+/// Troca para `target` antes, se preciso, mas só com a árvore de trabalho
+/// limpa: levar alterações não commitadas para outra branch e misturá-las a
+/// um merge é fácil de perder. `no_ff` sempre cria o commit de merge, então o
+/// histórico mostra a branch saindo e voltando.
+pub async fn merge_into(
+    git: &GitCli,
+    repo: &Path,
+    target: &str,
+    source: &str,
+    no_ff: bool,
+) -> Result<(), AppError> {
+    let (target, source) = (arg(target)?, arg(source)?);
+    if target == source {
+        return Err(AppError::new(
+            ErrorCode::GitFailed,
+            "Não dá para fazer merge de uma branch nela mesma",
+        ));
+    }
+    let st = crate::status::status(git, repo).await?;
+    if st.branch.as_deref() != Some(target) {
+        if st.files.iter().any(|f| {
+            f.staged.is_some()
+                || f.unstaged
+                    .is_some_and(|k| k != crate::status::ChangeKind::Untracked)
+        }) {
+            return Err(AppError::new(
+                ErrorCode::GitFailed,
+                format!("Há alterações não commitadas; o merge precisa trocar para {target}"),
+            )
+            .with_action("Faça commit ou guarde as alterações (stash) e tente de novo"));
+        }
+        git.write(repo, &["switch", target]).await?;
+    }
+    let mut args = vec!["merge", "--no-edit"];
+    if no_ff {
+        args.push("--no-ff");
+    }
+    args.push(source);
+    git.write(repo, &args).await.map(drop)
+}
+
 pub async fn rebase(git: &GitCli, repo: &Path, onto: &str) -> Result<(), AppError> {
     git.write(repo, &["rebase", arg(onto)?]).await.map(drop)
 }

@@ -4,6 +4,7 @@ import type { RefInfo } from '../../core/ipc/bindings/RefInfo';
 import type { StashAction } from '../../core/ipc/bindings/StashAction';
 import type { StashInfo } from '../../core/ipc/bindings/StashInfo';
 import { IpcService } from '../../core/ipc/ipc.service';
+import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 
@@ -17,6 +18,7 @@ export class Sidebar {
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
+  protected readonly drag = inject(BranchDrag);
 
   private readonly refs = computed(() => this.store.status()?.refs ?? []);
   protected readonly locals = computed(() => this.refs().filter((r) => r.kind === 'local'));

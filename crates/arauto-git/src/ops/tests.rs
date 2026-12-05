@@ -187,6 +187,65 @@ async fn conflict_resolved_then_continue() {
 }
 
 #[tokio::test]
+async fn merge_into_switches_and_creates_merge_commit() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+    create_branch(&git, &p, "feature/teste", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "b.txt", "1\n", "na feature").await;
+
+    // Estando na feature, arrasta a feature sobre a main.
+    merge_into(&git, &p, "main", "feature/teste", true)
+        .await
+        .unwrap();
+    let st = status(&git, &p).await.unwrap();
+    assert_eq!(st.branch.as_deref(), Some("main"));
+    let parents = git
+        .read(&p, &["rev-list", "--parents", "-n", "1", "HEAD"])
+        .await
+        .unwrap()
+        .stdout_str()
+        .split_whitespace()
+        .count();
+    assert_eq!(
+        parents, 3,
+        "commit de merge com dois pais, mesmo podendo avançar direto"
+    );
+    assert_eq!(head_subject(&git, &p).await, "Merge branch 'feature/teste'");
+}
+
+#[tokio::test]
+async fn merge_into_refuses_to_switch_with_uncommitted_changes() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+    create_branch(&git, &p, "feature", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "b.txt", "1\n", "na feature").await;
+    std::fs::write(p.join("a.txt"), "editado\n").unwrap();
+
+    let err = merge_into(&git, &p, "main", "feature", true)
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("não commitadas"), "{}", err.message);
+    let st = status(&git, &p).await.unwrap();
+    assert_eq!(
+        st.branch.as_deref(),
+        Some("feature"),
+        "não deveria ter trocado"
+    );
+
+    // Arquivo novo não rastreado não impede.
+    std::fs::write(p.join("a.txt"), "1\n").unwrap();
+    std::fs::write(p.join("novo.txt"), "x\n").unwrap();
+    merge_into(&git, &p, "main", "feature", false)
+        .await
+        .unwrap();
+    assert!(merge_into(&git, &p, "main", "main", false).await.is_err());
+}
+
+#[tokio::test]
 async fn rebase_cherry_pick_revert_and_reset() {
     let (_d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "a\n", "a").await;

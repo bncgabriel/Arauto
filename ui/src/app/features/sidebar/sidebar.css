@@ -80,3 +80,14 @@ summary {
 .item:focus-within .row-actions {
   display: flex;
 }
+
+.item[draggable='true'] {
+  cursor: grab;
+}
+
+/* Enquanto arrasta uma branch: destinos possíveis do merge. */
+.item.drop-target {
+  outline: 1px dashed var(--lane-0);
+  outline-offset: -1px;
+  background: var(--selection);
+}

@@ -58,6 +58,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         delete_branch,
         delete_remote_branch,
         merge,
+        merge_into,
         rebase,
         cherry_pick,
         revert,
@@ -442,6 +443,40 @@ net_cmd!(delete_remote_branch, "Apagar branch remota", (name: String),
     |git, root, ctx| ops::delete_remote_branch(&git, &root, &name, &ctx));
 
 /// Envia a branch atual; sem upstream, publica no primeiro remoto (`origin` se existir).
+async fn push_current(
+    git: &GitCli,
+    root: &std::path::Path,
+    force_with_lease: bool,
+    ctx: &JobContext,
+) -> Result<()> {
+    let st = status::status(git, root).await?;
+    let branch = st.branch.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::GitFailed,
+            "HEAD destacado: não há branch para enviar",
+        )
+        .with_action("Crie uma branch a partir deste commit")
+    })?;
+    let remote = if st.upstream.is_some() {
+        None
+    } else {
+        let remotes = ops::remotes(git, root).await?;
+        let chosen = remotes
+            .iter()
+            .find(|r| *r == "origin")
+            .or(remotes.first())
+            .cloned()
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::GitFailed,
+                    "O repositório não tem remoto configurado",
+                )
+            })?;
+        Some(chosen)
+    };
+    ops::push(git, root, &branch, remote.as_deref(), force_with_lease, ctx).await
+}
+
 #[tauri::command]
 async fn push(
     app: AppHandle,
@@ -449,46 +484,38 @@ async fn push(
     repo: u32,
     force_with_lease: bool,
 ) -> Result<()> {
+    write(&app, &state, repo, "Push", move |git, root, ctx| async move {
+        push_current(&git, &root, force_with_lease, &ctx).await
+    })
+    .await
+}
+
+/// Arrastar uma branch sobre outra: merge de `source` em `target` e, se
+/// pedido, envio de `target`. Com conflito, para no merge e não envia.
+#[tauri::command]
+async fn merge_into(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    target: String,
+    source: String,
+    no_ff: bool,
+    push: bool,
+) -> Result<()> {
+    let label = format!("Merge de {source} em {target}");
     write(
         &app,
         &state,
         repo,
-        "Push",
+        &label,
         move |git, root, ctx| async move {
-            let st = status::status(&git, &root).await?;
-            let branch = st.branch.ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::GitFailed,
-                    "HEAD destacado: não há branch para enviar",
-                )
-                .with_action("Crie uma branch a partir deste commit")
-            })?;
-            let remote = if st.upstream.is_some() {
-                None
-            } else {
-                let remotes = ops::remotes(&git, &root).await?;
-                let chosen = remotes
-                    .iter()
-                    .find(|r| *r == "origin")
-                    .or(remotes.first())
-                    .cloned()
-                    .ok_or_else(|| {
-                        AppError::new(
-                            ErrorCode::GitFailed,
-                            "O repositório não tem remoto configurado",
-                        )
-                    })?;
-                Some(chosen)
-            };
-            ops::push(
-                &git,
-                &root,
-                &branch,
-                remote.as_deref(),
-                force_with_lease,
-                &ctx,
-            )
-            .await
+            ctx.progress(format!("Merge de {source} em {target}"), None);
+            ops::merge_into(&git, &root, &target, &source, no_ff).await?;
+            if push {
+                ctx.progress(format!("Enviando {target}"), None);
+                push_current(&git, &root, false, &ctx).await?;
+            }
+            Ok(())
         },
     )
     .await
