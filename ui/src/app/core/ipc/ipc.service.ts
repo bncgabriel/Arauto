@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
+import type { CommitStat } from './bindings/CommitStat';
 import type { CommitDetails } from './bindings/CommitDetails';
 import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
@@ -40,6 +41,7 @@ interface Commands {
   repo_status: { args: R; result: RepoStatus };
   file_diff: { args: R & { path: string; staged: boolean; untracked: boolean }; result: FileDiff };
   commit_diff: { args: R & { commit: string }; result: FileDiff[] };
+  commit_stats: { args: R & { ids: string[] }; result: CommitStat[] };
   commit_details: { args: R & { commit: string }; result: CommitDetails };
   last_commit_message: { args: R; result: string };
   apply_hunk: {

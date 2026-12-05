@@ -7,7 +7,7 @@
 //!   u8 id_len | id
 //!   linha do grafo (arauto_graph::encoding)
 //!   i64 author_time
-//!   str summary | str author_name
+//!   str summary | str author_name | str author_email
 //!   u16 n_refs | n_refs × str
 //! str = u32 tamanho em bytes | UTF-8
 //! ```
@@ -33,6 +33,7 @@ pub fn encode_window(start: usize, total: usize, max_width: usize, rows: &[Windo
         out.extend_from_slice(&r.author_time.to_le_bytes());
         put_str(&mut out, &r.summary);
         put_str(&mut out, &r.author_name);
+        put_str(&mut out, &r.author_email);
         out.extend_from_slice(&(r.refs.len() as u16).to_le_bytes());
         for name in &r.refs {
             put_str(&mut out, name);
@@ -59,6 +60,7 @@ mod tests {
             },
             summary: "olá".into(),
             author_name: "Ana".into(),
+            author_email: "ana@exemplo.org".into(),
             author_time: 1_700_000_000,
             refs: vec!["main".into()],
         };
@@ -86,6 +88,8 @@ mod tests {
                 "6f6cc3a1",
                 "03000000",
                 "416e61",
+                "0f000000",
+                "616e61406578656d706c6f2e6f7267",
                 "0100",
                 "04000000",
                 "6d61696e",
