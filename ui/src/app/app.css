@@ -1,0 +1,29 @@
+.shell {
+  padding: 48px;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.notice {
+  max-width: 60ch;
+  padding: 12px 16px;
+  border-radius: 6px;
+  background: var(--surface-raised);
+}
+
+.notice--danger {
+  border-left: 3px solid var(--danger);
+}
+
+.notice p {
+  margin: 4px 0 0;
+}

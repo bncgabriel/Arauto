@@ -1,0 +1,25 @@
+[package]
+name = "arauto"
+description = "Arauto for Git: cliente Git desktop para GitHub e GitLab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[lib]
+name = "arauto_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+arauto-core.workspace = true
+arauto-git.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13.0", features = [] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ts-rs.workspace = true

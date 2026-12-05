@@ -1,0 +1,363 @@
+//! Runner do `git` do sistema.
+//!
+//! Ambiente fixo em toda execução: `LC_ALL=C` para a saída ser parseável,
+//! nenhum prompt no terminal (o helper de askpass que leva o pedido para a
+//! interface chega junto com push/pull na F2) e, em leituras,
+//! `GIT_OPTIONAL_LOCKS=0` para não disputar o index com o usuário.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use arauto_core::{AppError, ErrorCode, JobContext};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+
+use crate::version::{GitVersion, MIN_GIT_VERSION};
+
+#[derive(Debug, Clone)]
+pub struct GitOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+impl GitOutput {
+    pub fn stdout_str(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GitCli {
+    program: PathBuf,
+    version: GitVersion,
+}
+
+impl GitCli {
+    /// Procura o `git` no PATH e exige a versão mínima.
+    pub async fn discover() -> Result<Self, AppError> {
+        Self::with_program("git").await
+    }
+
+    pub async fn with_program(program: impl Into<PathBuf>) -> Result<Self, AppError> {
+        let program = program.into();
+        let out = base_command(&program)
+            .arg("--version")
+            .output()
+            .await
+            .map_err(|e| {
+                AppError::new(ErrorCode::GitNotFound, format!("Git não encontrado: {e}"))
+                    .with_action("Instale o Git 2.34 ou mais recente e reinicie o Arauto")
+            })?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let version = GitVersion::parse(&text).ok_or_else(|| {
+            AppError::new(
+                ErrorCode::GitNotFound,
+                format!("Saída inesperada de git --version: {text}"),
+            )
+        })?;
+        if version < MIN_GIT_VERSION {
+            return Err(AppError::new(
+                ErrorCode::GitTooOld,
+                format!("Git {version} encontrado; o Arauto precisa do {MIN_GIT_VERSION} ou mais recente"),
+            )
+            .with_action("Atualize o Git e reinicie o Arauto"));
+        }
+        Ok(Self { program, version })
+    }
+
+    pub fn version(&self) -> GitVersion {
+        self.version
+    }
+
+    /// Comando de leitura: não pega locks opcionais.
+    pub async fn read(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
+        let mut cmd = self.command(cwd, args);
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        run_collect(cmd, args).await
+    }
+
+    /// Comando de escrita sem progresso.
+    pub async fn write(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
+        run_collect(self.command(cwd, args), args).await
+    }
+
+    /// Comando longo (clone, fetch, push…): cada linha de progresso do stderr
+    /// vira evento do job; se o job for cancelado, o processo é encerrado.
+    pub async fn run_job(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        ctx: &JobContext,
+    ) -> Result<GitOutput, AppError> {
+        let mut cmd = self.command(cwd, args);
+        cmd.stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(AppError::from)?;
+        let stdout = child.stdout.take().expect("stdout piped");
+        let stderr = child.stderr.take().expect("stderr piped");
+
+        let progress_ctx = ctx.clone();
+        let stderr_task = tokio::spawn(read_progress(stderr, move |line| {
+            progress_ctx.progress(line.to_owned(), parse_percent(line));
+        }));
+        let stdout_task = tokio::spawn(read_all(stdout));
+
+        let status = tokio::select! {
+            s = child.wait() => s.map_err(AppError::from)?,
+            _ = ctx.cancel.cancelled() => {
+                let _ = child.kill().await;
+                return Err(AppError::cancelled());
+            }
+        };
+        let stdout = stdout_task.await.map_err(join_err)??;
+        let stderr = stderr_task.await.map_err(join_err)??;
+        finish(status, GitOutput { stdout, stderr }, args)
+    }
+
+    fn command(&self, cwd: &Path, args: &[&str]) -> Command {
+        let mut cmd = base_command(&self.program);
+        cmd.current_dir(cwd).args(args);
+        cmd
+    }
+}
+
+fn base_command(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        // Não abrir janela de console para cada processo.
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+async fn run_collect(mut cmd: Command, args: &[&str]) -> Result<GitOutput, AppError> {
+    let out = cmd.output().await.map_err(AppError::from)?;
+    let output = GitOutput {
+        stdout: out.stdout,
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    };
+    finish(out.status, output, args)
+}
+
+fn finish(
+    status: std::process::ExitStatus,
+    output: GitOutput,
+    args: &[&str],
+) -> Result<GitOutput, AppError> {
+    if status.success() {
+        return Ok(output);
+    }
+    let sub = args.first().copied().unwrap_or("");
+    let detail = output.stderr.trim();
+    let detail = if detail.is_empty() {
+        format!("código {status}")
+    } else {
+        detail.to_owned()
+    };
+    Err(AppError::new(
+        ErrorCode::GitFailed,
+        format!("git {sub} falhou: {detail}"),
+    ))
+}
+
+fn join_err(e: tokio::task::JoinError) -> AppError {
+    AppError::new(ErrorCode::Internal, e.to_string())
+}
+
+async fn read_all(mut r: impl AsyncRead + Unpin) -> Result<Vec<u8>, AppError> {
+    let mut buf = Vec::new();
+    r.read_to_end(&mut buf).await?;
+    Ok(buf)
+}
+
+/// O git reescreve a linha de progresso com `\r`; cada trecho terminado em
+/// `\r` ou `\n` é uma atualização. Devolve o stderr inteiro ao final.
+async fn read_progress(
+    mut r: impl AsyncRead + Unpin,
+    mut on_line: impl FnMut(&str),
+) -> Result<String, AppError> {
+    let mut all = Vec::new();
+    let mut pending = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = r.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        all.extend_from_slice(&chunk[..n]);
+        for &b in &chunk[..n] {
+            if b == b'\r' || b == b'\n' {
+                emit(&mut pending, &mut on_line);
+            } else {
+                pending.push(b);
+            }
+        }
+    }
+    emit(&mut pending, &mut on_line);
+    Ok(String::from_utf8_lossy(&all).into_owned())
+}
+
+fn emit(pending: &mut Vec<u8>, on_line: &mut impl FnMut(&str)) {
+    let line = String::from_utf8_lossy(pending);
+    let line = line.trim();
+    if !line.is_empty() {
+        on_line(line);
+    }
+    pending.clear();
+}
+
+/// `Receiving objects:  45% (450/1000)` → 45.
+fn parse_percent(line: &str) -> Option<u8> {
+    let idx = line.find('%')?;
+    let digits: String = line[..idx]
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.chars().rev().collect::<String>().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arauto_core::{JobEvent, JobKind, JobQueue};
+
+    #[test]
+    fn percent_from_progress_lines() {
+        assert_eq!(
+            parse_percent("Receiving objects:  45% (450/1000)"),
+            Some(45)
+        );
+        assert_eq!(
+            parse_percent("Resolving deltas: 100% (3/3), done."),
+            Some(100)
+        );
+        assert_eq!(parse_percent("Cloning into 'x'..."), None);
+    }
+
+    #[tokio::test]
+    async fn progress_splits_on_carriage_return() {
+        let data: &[u8] =
+            b"Counting: 10% (1/10)\rCounting: 50% (5/10)\rCounting: 100% (10/10), done.\nfim\n";
+        let mut lines = Vec::new();
+        let all = read_progress(data, |l| lines.push(l.to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[1], "Counting: 50% (5/10)");
+        assert!(all.ends_with("fim\n"));
+    }
+
+    #[tokio::test]
+    async fn discovers_system_git() {
+        let git = GitCli::discover().await.expect("git do sistema");
+        assert!(git.version() >= MIN_GIT_VERSION);
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_program() {
+        let err = GitCli::with_program("/nao/existe/git").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::GitNotFound);
+    }
+
+    #[tokio::test]
+    async fn init_commit_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path();
+        git.write(p, &["init", "-q", "-b", "main"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "olá\n").unwrap();
+        git.write(p, &["add", "a.txt"]).await.unwrap();
+        git.write(
+            p,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "primeiro",
+            ],
+        )
+        .await
+        .unwrap();
+        let log = git.read(p, &["log", "--format=%s"]).await.unwrap();
+        assert_eq!(log.stdout_str().trim(), "primeiro");
+    }
+
+    #[tokio::test]
+    async fn failure_carries_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let err = git.read(dir.path(), &["log"]).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::GitFailed);
+        assert!(
+            err.message.contains("not a git repository"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[tokio::test]
+    async fn clone_job_reports_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir(&src).unwrap();
+        git.write(&src, &["init", "-q", "-b", "main"])
+            .await
+            .unwrap();
+        for i in 0..20 {
+            std::fs::write(src.join(format!("f{i}.txt")), format!("{i}\n")).unwrap();
+        }
+        git.write(&src, &["add", "."]).await.unwrap();
+        git.write(
+            &src,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "x",
+            ],
+        )
+        .await
+        .unwrap();
+
+        let q = JobQueue::new();
+        let mut rx = q.subscribe();
+        let url = src.display().to_string();
+        let root = dir.path().to_owned();
+        let (_, h) = q.submit("dst", JobKind::Write, "clone", move |ctx| async move {
+            git.run_job(
+                &root,
+                &["clone", "--progress", "--no-local", &url, "dst"],
+                &ctx,
+            )
+            .await
+        });
+        h.await.unwrap().unwrap();
+        assert!(dir.path().join("dst/f0.txt").exists());
+        let progress: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|e| matches!(e, JobEvent::Progress { .. }))
+            .collect();
+        assert!(!progress.is_empty(), "clone deveria relatar progresso");
+    }
+}

@@ -1,0 +1,26 @@
+<main class="shell">
+  <h1>Arauto <span class="muted">for Git</span></h1>
+
+  @if (!inTauri) {
+    <p class="notice">
+      Interface rodando fora do Tauri: os comandos do núcleo não estão disponíveis.
+    </p>
+  } @else if (info.isLoading()) {
+    <p class="muted">Carregando…</p>
+  } @else if (info.value(); as info) {
+    @if (info.git_error; as err) {
+      <section class="notice notice--danger" role="alert">
+        <strong>{{ err.message }}</strong>
+        @if (err.action) {
+          <p>{{ err.action }}</p>
+        }
+      </section>
+    } @else {
+      <p class="muted">Versão {{ info.version }} · git {{ info.git_version }}</p>
+    }
+  } @else if (info.error()) {
+    <p class="notice notice--danger" role="alert">
+      Falha ao falar com o núcleo: {{ info.error() }}
+    </p>
+  }
+</main>

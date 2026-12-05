@@ -1,0 +1,3 @@
+src/app/core/ipc/bindings/
+dist/
+.angular/

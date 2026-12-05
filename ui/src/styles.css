@@ -1,0 +1,30 @@
+/* Tokens provisórios; o sistema de temas (claro, escuro, personalizado) entra na F1. */
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff;
+  --surface-raised: #f3f4f6;
+  --text: #1f2328;
+  --text-muted: #59636e;
+  --danger: #cf222e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #16181d;
+    --surface-raised: #22252c;
+    --text: #e6e8eb;
+    --text-muted: #9aa1ab;
+    --danger: #f85149;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--surface);
+  color: var(--text);
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+}
