@@ -93,10 +93,12 @@ dependencies = [
  "arauto-graph",
  "gix",
  "insta",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "ts-rs",
 ]
 
 [[package]]

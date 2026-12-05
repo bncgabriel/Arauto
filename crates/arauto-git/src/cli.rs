@@ -26,6 +26,16 @@ impl GitOutput {
     }
 }
 
+/// Opções de [`GitCli::run`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RunOpts<'a> {
+    pub stdin: Option<&'a [u8]>,
+    pub env: &'a [(&'a str, &'a str)],
+    /// Códigos de saída tratados como sucesso, além do 0.
+    pub ok_codes: &'a [i32],
+    pub read_only: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct GitCli {
     program: PathBuf,
@@ -81,6 +91,43 @@ impl GitCli {
         run_collect(self.command(cwd, args), args).await
     }
 
+    /// Comando com entrada no stdin, variáveis extras e códigos de saída aceitos
+    /// além do 0 (ex.: `diff --no-index` sai com 1 quando há diferença).
+    pub async fn run(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        opts: RunOpts<'_>,
+    ) -> Result<GitOutput, AppError> {
+        let mut cmd = self.command(cwd, args);
+        for (k, v) in opts.env {
+            cmd.env(k, v);
+        }
+        if opts.read_only {
+            cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if opts.stdin.is_some() {
+            cmd.stdin(Stdio::piped());
+        }
+        let mut child = cmd.spawn().map_err(AppError::from)?;
+        if let Some(input) = opts.stdin {
+            use tokio::io::AsyncWriteExt;
+            let mut stdin = child.stdin.take().expect("stdin piped");
+            stdin.write_all(input).await?;
+            drop(stdin);
+        }
+        let out = child.wait_with_output().await?;
+        let output = GitOutput {
+            stdout: out.stdout,
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        };
+        match out.status.code() {
+            Some(code) if opts.ok_codes.contains(&code) => Ok(output),
+            _ => finish(out.status, output, args),
+        }
+    }
+
     /// Comando longo (clone, fetch, push…): cada linha de progresso do stderr
     /// vira evento do job; se o job for cancelado, o processo é encerrado.
     pub async fn run_job(
@@ -127,6 +174,8 @@ fn base_command(program: &Path) -> Command {
     cmd.env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
+        // Nenhum editor interativo: continuar merge/rebase usa a mensagem pronta.
+        .env("GIT_EDITOR", "true")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .stdin(Stdio::null());
@@ -155,12 +204,28 @@ fn finish(
     if status.success() {
         return Ok(output);
     }
-    let sub = args.first().copied().unwrap_or("");
-    let detail = output.stderr.trim();
+    // O subcomando é o primeiro argumento que não é opção global (`-c x=y`).
+    let mut it = args.iter();
+    let mut sub = "";
+    while let Some(a) = it.next() {
+        if *a == "-c" {
+            it.next();
+        } else if !a.starts_with('-') {
+            sub = a;
+            break;
+        }
+    }
+    // Conflitos de merge/rebase saem no stdout; junta os dois quando há texto.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let detail = [output.stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     let detail = if detail.is_empty() {
         format!("código {status}")
     } else {
-        detail.to_owned()
+        detail
     };
     Err(AppError::new(
         ErrorCode::GitFailed,

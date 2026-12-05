@@ -1,0 +1,554 @@
+//! Diffs (árvore de trabalho, stage e commits) e aplicação de hunks.
+
+use std::path::Path;
+
+use arauto_core::{AppError, ErrorCode};
+use serde::Serialize;
+use ts_rs::TS;
+
+use crate::{GitCli, RunOpts};
+
+/// Acima disso o diff de um arquivo não é mostrado linha a linha.
+const MAX_LINES_PER_FILE: usize = 5_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum LineKind {
+    Context,
+    Add,
+    Del,
+    /// `\ No newline at end of file`
+    NoNewline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub text: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_no: Option<u32>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_no: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Hunk {
+    /// Linha `@@ -a,b +c,d @@ ...` completa; identifica o hunk ao aplicar.
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct FileDiff {
+    pub path: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub binary: bool,
+    /// Diff grande demais para exibir; `hunks` vem vazio.
+    pub too_large: bool,
+    pub hunks: Vec<Hunk>,
+    /// Linhas de cabeçalho (`diff --git`, `---`, `+++`, modos), para remontar patches.
+    #[serde(skip)]
+    header: Vec<String>,
+}
+
+fn strip_path(p: &str, prefix: &str) -> Option<String> {
+    let p = p.trim_end_matches('\t');
+    if p == "/dev/null" {
+        return None;
+    }
+    Some(p.strip_prefix(prefix).unwrap_or(p).to_owned())
+}
+
+fn hunk_start(header: &str) -> (u32, u32) {
+    // @@ -12,3 +14,5 @@
+    let mut old = 0;
+    let mut new = 0;
+    for part in header.split(' ').skip(1).take(2) {
+        let num = part[1..]
+            .split(',')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        if part.starts_with('-') {
+            old = num;
+        } else {
+            new = num;
+        }
+    }
+    (old, new)
+}
+
+/// Interpreta a saída unificada do `git diff`/`git diff-tree -p`.
+pub fn parse(out: &str) -> Vec<FileDiff> {
+    let mut files: Vec<FileDiff> = Vec::new();
+    let (mut old_no, mut new_no) = (0u32, 0u32);
+    let mut lines_in_file = 0usize;
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            // Caminho provisório; `---`/`+++` ou rename/Binary o corrigem.
+            let path = rest
+                .rsplit_once(" b/")
+                .map(|(_, b)| b)
+                .unwrap_or(rest)
+                .to_owned();
+            files.push(FileDiff {
+                path,
+                old_path: None,
+                binary: false,
+                too_large: false,
+                hunks: Vec::new(),
+                header: vec![line.to_owned()],
+            });
+            lines_in_file = 0;
+            continue;
+        }
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
+        if file.hunks.is_empty() && !line.starts_with("@@") {
+            file.header.push(line.to_owned());
+            if let Some(p) = line.strip_prefix("--- ") {
+                file.old_path = strip_path(p, "a/");
+            } else if let Some(p) = line.strip_prefix("+++ ") {
+                if let Some(p) = strip_path(p, "b/") {
+                    file.path = p;
+                }
+            } else if let Some(p) = line.strip_prefix("rename from ") {
+                file.old_path = Some(p.to_owned());
+            } else if let Some(p) = line.strip_prefix("rename to ") {
+                file.path = p.to_owned();
+            } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+                file.binary = true;
+            }
+            continue;
+        }
+        if file.too_large {
+            continue;
+        }
+        if line.starts_with("@@") {
+            (old_no, new_no) = hunk_start(line);
+            file.hunks.push(Hunk {
+                header: line.to_owned(),
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        lines_in_file += 1;
+        if lines_in_file > MAX_LINES_PER_FILE {
+            file.too_large = true;
+            file.hunks.clear();
+            continue;
+        }
+        let Some(hunk) = file.hunks.last_mut() else {
+            continue;
+        };
+        let (kind, text) = match line.as_bytes().first() {
+            Some(b'+') => (LineKind::Add, &line[1..]),
+            Some(b'-') => (LineKind::Del, &line[1..]),
+            Some(b'\\') => (LineKind::NoNewline, line),
+            Some(b' ') => (LineKind::Context, &line[1..]),
+            None => (LineKind::Context, ""),
+            _ => continue,
+        };
+        let (o, n) = match kind {
+            LineKind::Context => (Some(old_no), Some(new_no)),
+            LineKind::Del => (Some(old_no), None),
+            LineKind::Add => (None, Some(new_no)),
+            LineKind::NoNewline => (None, None),
+        };
+        if o.is_some() {
+            old_no += 1;
+        }
+        if n.is_some() {
+            new_no += 1;
+        }
+        hunk.lines.push(DiffLine {
+            kind,
+            text: text.to_owned(),
+            old_no: o,
+            new_no: n,
+        });
+    }
+    // Arquivo sem mudança de conteúdo (só modo, por exemplo) também aparece.
+    for f in &mut files {
+        if f.path.is_empty() {
+            f.path = f.old_path.clone().unwrap_or_default();
+        }
+    }
+    files
+}
+
+impl FileDiff {
+    /// Patch com só o hunk `index`, pronto para `git apply`.
+    fn hunk_patch(&self, index: usize) -> Option<String> {
+        let hunk = self.hunks.get(index)?;
+        let mut patch = String::new();
+        for h in &self.header {
+            patch.push_str(h);
+            patch.push('\n');
+        }
+        patch.push_str(&hunk.header);
+        patch.push('\n');
+        for l in &hunk.lines {
+            match l.kind {
+                LineKind::Context => patch.push(' '),
+                LineKind::Add => patch.push('+'),
+                LineKind::Del => patch.push('-'),
+                LineKind::NoNewline => {}
+            }
+            patch.push_str(&l.text);
+            patch.push('\n');
+        }
+        Some(patch)
+    }
+}
+
+const DIFF_FLAGS: &[&str] = &["--no-color", "--no-ext-diff", "-U3", "-M"];
+
+fn diff_args<'a>(head: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
+    let mut v = vec!["-c", "core.quotePath=false"];
+    v.extend_from_slice(head);
+    v.extend_from_slice(DIFF_FLAGS);
+    v.extend_from_slice(tail);
+    v
+}
+
+/// Diff de um arquivo: do index para a árvore (`staged = false`) ou do HEAD
+/// para o index (`staged = true`). Arquivo não rastreado aparece todo como novo.
+pub async fn file_diff(
+    git: &GitCli,
+    repo: &Path,
+    path: &str,
+    staged: bool,
+    untracked: bool,
+) -> Result<FileDiff, AppError> {
+    let out = if untracked {
+        let args = diff_args(&["diff", "--no-index"], &["--", "/dev/null", path]);
+        git.run(
+            repo,
+            &args,
+            RunOpts {
+                ok_codes: &[1],
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?
+    } else {
+        let head: &[&str] = if staged {
+            &["diff", "--cached"]
+        } else {
+            &["diff"]
+        };
+        let args = diff_args(head, &["--", path]);
+        git.run(
+            repo,
+            &args,
+            RunOpts {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(parse(&text).into_iter().next().unwrap_or(FileDiff {
+        path: path.to_owned(),
+        old_path: None,
+        binary: false,
+        too_large: false,
+        hunks: Vec::new(),
+        header: Vec::new(),
+    }))
+}
+
+/// Mudanças de um commit em relação ao primeiro pai (ou à árvore vazia, na raiz).
+pub async fn commit_diff(
+    git: &GitCli,
+    repo: &Path,
+    commit: &str,
+) -> Result<Vec<FileDiff>, AppError> {
+    if !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::new(ErrorCode::Internal, "id de commit inválido"));
+    }
+    let args = diff_args(
+        &[
+            "diff-tree",
+            "-r",
+            "-p",
+            "--root",
+            "-m",
+            "--first-parent",
+            "--no-commit-id",
+        ],
+        &[commit],
+    );
+    let out = git
+        .run(
+            repo,
+            &args,
+            RunOpts {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(parse(&String::from_utf8_lossy(&out.stdout)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HunkAction {
+    /// Do diff não staged para o index.
+    Stage,
+    /// Do diff staged de volta para a árvore.
+    Unstage,
+    /// Descarta da árvore de trabalho (não dá para desfazer pelo git).
+    Discard,
+}
+
+/// Aplica um hunk. `expected_header` garante que o diff não mudou desde que a
+/// interface o mostrou.
+pub async fn apply_hunk(
+    git: &GitCli,
+    repo: &Path,
+    path: &str,
+    index: usize,
+    expected_header: &str,
+    action: HunkAction,
+) -> Result<(), AppError> {
+    let staged = action == HunkAction::Unstage;
+    let diff = file_diff(git, repo, path, staged, false).await?;
+    let stale = || {
+        AppError::new(
+            ErrorCode::GitFailed,
+            "O arquivo mudou desde que o diff foi exibido",
+        )
+        .with_action("Atualize o diff e tente de novo")
+    };
+    if diff.hunks.get(index).map(|h| h.header.as_str()) != Some(expected_header) {
+        return Err(stale());
+    }
+    let patch = diff.hunk_patch(index).ok_or_else(stale)?;
+    let args: &[&str] = match action {
+        HunkAction::Stage => &["apply", "--cached", "--whitespace=nowarn", "-"],
+        HunkAction::Unstage => &["apply", "--cached", "-R", "--whitespace=nowarn", "-"],
+        HunkAction::Discard => &["apply", "-R", "--whitespace=nowarn", "-"],
+    };
+    git.run(
+        repo,
+        args,
+        RunOpts {
+            stdin: Some(patch.as_bytes()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "\
+diff --git a/src/a.rs b/src/a.rs
+index 111..222 100644
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,3 +1,3 @@ fn main
+ um
+-dois
++DOIS
+ tres
+@@ -10,2 +10,3 @@
+ dez
++onze
+ doze
+\\ No newline at end of file
+diff --git a/velho.txt b/novo.txt
+similarity index 90%
+rename from velho.txt
+rename to novo.txt
+diff --git a/img.png b/img.png
+index 1..2 100644
+Binary files a/img.png and b/img.png differ
+";
+
+    #[test]
+    fn parses_files_hunks_and_line_numbers() {
+        let files = parse(SAMPLE);
+        assert_eq!(files.len(), 3);
+        let a = &files[0];
+        assert_eq!(
+            (a.path.as_str(), a.old_path.as_deref()),
+            ("src/a.rs", Some("src/a.rs"))
+        );
+        assert_eq!(a.hunks.len(), 2);
+        assert_eq!(a.hunks[0].header, "@@ -1,3 +1,3 @@ fn main");
+        let l = &a.hunks[0].lines;
+        assert_eq!(
+            (l[1].kind, l[1].old_no, l[1].new_no),
+            (LineKind::Del, Some(2), None)
+        );
+        assert_eq!(
+            (l[2].kind, l[2].old_no, l[2].new_no),
+            (LineKind::Add, None, Some(2))
+        );
+        assert_eq!((l[3].old_no, l[3].new_no), (Some(3), Some(3)));
+        let h2 = &a.hunks[1].lines;
+        assert_eq!((h2[1].kind, h2[1].new_no), (LineKind::Add, Some(11)));
+        assert_eq!(h2[3].kind, LineKind::NoNewline);
+
+        assert_eq!(
+            (files[1].path.as_str(), files[1].old_path.as_deref()),
+            ("novo.txt", Some("velho.txt"))
+        );
+        assert!(files[1].hunks.is_empty());
+        assert!(files[2].binary);
+    }
+
+    #[test]
+    fn hunk_patch_reproduces_the_hunk() {
+        let files = parse(SAMPLE);
+        let p = files[0].hunk_patch(1).unwrap();
+        assert!(p.starts_with("diff --git a/src/a.rs b/src/a.rs\nindex 111..222 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,2 +10,3 @@\n"));
+        assert!(p.ends_with(" dez\n+onze\n doze\n\\ No newline at end of file\n"));
+    }
+
+    async fn repo_with_two_hunks() -> (tempfile::TempDir, GitCli) {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path();
+        git.write(p, &["init", "-q", "-b", "main"]).await.unwrap();
+        let original: String = (1..=20).map(|i| format!("linha {i}\n")).collect();
+        std::fs::write(p.join("f.txt"), &original).unwrap();
+        git.write(p, &["add", "."]).await.unwrap();
+        git.write(
+            p,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "base",
+            ],
+        )
+        .await
+        .unwrap();
+        let changed = original
+            .replace("linha 2\n", "linha DOIS\n")
+            .replace("linha 19\n", "linha DEZENOVE\n");
+        std::fs::write(p.join("f.txt"), changed).unwrap();
+        (dir, git)
+    }
+
+    #[tokio::test]
+    async fn stage_unstage_and_discard_a_single_hunk() {
+        let (dir, git) = repo_with_two_hunks().await;
+        let p = dir.path();
+        let d = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        assert_eq!(d.hunks.len(), 2);
+
+        // Stage só do segundo hunk.
+        apply_hunk(&git, p, "f.txt", 1, &d.hunks[1].header, HunkAction::Stage)
+            .await
+            .unwrap();
+        let staged = file_diff(&git, p, "f.txt", true, false).await.unwrap();
+        assert_eq!(staged.hunks.len(), 1);
+        assert!(
+            staged.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.text == "linha DEZENOVE")
+        );
+        let unstaged = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        assert_eq!(unstaged.hunks.len(), 1);
+        assert!(
+            unstaged.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.text == "linha DOIS")
+        );
+
+        // Unstage de volta.
+        apply_hunk(
+            &git,
+            p,
+            "f.txt",
+            0,
+            &staged.hunks[0].header,
+            HunkAction::Unstage,
+        )
+        .await
+        .unwrap();
+        assert!(
+            file_diff(&git, p, "f.txt", true, false)
+                .await
+                .unwrap()
+                .hunks
+                .is_empty()
+        );
+
+        // Descarta o primeiro hunk da árvore de trabalho.
+        let d = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        apply_hunk(&git, p, "f.txt", 0, &d.hunks[0].header, HunkAction::Discard)
+            .await
+            .unwrap();
+        let content = std::fs::read_to_string(p.join("f.txt")).unwrap();
+        assert!(content.contains("linha 2\n") && content.contains("linha DEZENOVE\n"));
+    }
+
+    #[tokio::test]
+    async fn stale_header_is_rejected() {
+        let (dir, git) = repo_with_two_hunks().await;
+        let err = apply_hunk(
+            &git,
+            dir.path(),
+            "f.txt",
+            0,
+            "@@ -1,1 +1,1 @@",
+            HunkAction::Stage,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("mudou"));
+    }
+
+    #[tokio::test]
+    async fn untracked_and_commit_diffs() {
+        let (dir, git) = repo_with_two_hunks().await;
+        let p = dir.path();
+        std::fs::write(p.join("novo arquivo.txt"), "a\nb\n").unwrap();
+        let d = file_diff(&git, p, "novo arquivo.txt", false, true)
+            .await
+            .unwrap();
+        assert_eq!(d.path, "novo arquivo.txt");
+        assert_eq!(d.hunks[0].lines.len(), 2);
+
+        let head = git
+            .read(p, &["rev-parse", "HEAD"])
+            .await
+            .unwrap()
+            .stdout_str();
+        let files = commit_diff(&git, p, head.trim()).await.unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "f.txt");
+        assert_eq!(files[0].hunks[0].lines.len(), 20);
+        assert!(commit_diff(&git, p, "HEAD; rm -rf /").await.is_err());
+    }
+}

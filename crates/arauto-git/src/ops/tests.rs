@@ -1,0 +1,317 @@
+use super::*;
+use crate::refs::{RefKind, git_dir, list_refs, list_stashes, pending_op};
+use crate::status::status;
+use arauto_core::{JobKind, JobQueue};
+use std::path::PathBuf;
+
+/// Operação de rede usada no teste: recebe git, caminho e contexto do job.
+type NetOp =
+    fn(
+        GitCli,
+        PathBuf,
+        JobContext,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), AppError>> + Send>>;
+
+async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let git = GitCli::discover().await.unwrap();
+    let p = dir.path().join("repo");
+    init(&git, &p).await.unwrap();
+    for (k, v) in [
+        ("user.name", "Ana"),
+        ("user.email", "a@e"),
+        ("commit.gpgsign", "false"),
+        ("init.defaultBranch", "main"),
+    ] {
+        git.write(&p, &["config", k, v]).await.unwrap();
+    }
+    git.write(&p, &["checkout", "-q", "-b", "main"])
+        .await
+        .unwrap();
+    (dir, git, p)
+}
+
+async fn commit_file(git: &GitCli, p: &Path, file: &str, content: &str, msg: &str) {
+    std::fs::write(p.join(file), content).unwrap();
+    stage(git, p, &[file.to_owned()]).await.unwrap();
+    commit(git, p, msg, false).await.unwrap();
+}
+
+async fn head_subject(git: &GitCli, p: &Path) -> String {
+    git.read(p, &["log", "-1", "--format=%s"])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn commit_amend_branch_and_checkout() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "primeiro").await;
+    assert!(
+        commit(&git, &p, "   ", false).await.is_err(),
+        "mensagem vazia"
+    );
+
+    commit(&git, &p, "primeiro (corrigido)\n\ncorpo", true)
+        .await
+        .unwrap();
+    assert_eq!(head_subject(&git, &p).await, "primeiro (corrigido)");
+    assert_eq!(
+        last_message(&git, &p).await.unwrap(),
+        "primeiro (corrigido)\n\ncorpo"
+    );
+
+    create_branch(&git, &p, "feature", "HEAD", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        status(&git, &p).await.unwrap().branch.as_deref(),
+        Some("feature")
+    );
+    rename_branch(&git, &p, "feature", "feature-x")
+        .await
+        .unwrap();
+    checkout(&git, &p, "main").await.unwrap();
+    delete_branch(&git, &p, "feature-x", false).await.unwrap();
+    assert!(
+        checkout(&git, &p, "--orphan").await.is_err(),
+        "nome que parece opção"
+    );
+
+    let refs = list_refs(&git, &p).await.unwrap();
+    assert_eq!(refs.iter().filter(|r| r.kind == RefKind::Local).count(), 1);
+}
+
+#[tokio::test]
+async fn stage_unstage_discard_and_ignore() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+    std::fs::write(p.join("a.txt"), "2\n").unwrap();
+    std::fs::write(p.join("novo.txt"), "x\n").unwrap();
+
+    stage(&git, &p, &["a.txt".into()]).await.unwrap();
+    assert!(
+        status(&git, &p)
+            .await
+            .unwrap()
+            .files
+            .iter()
+            .any(|f| f.path == "a.txt" && f.staged.is_some())
+    );
+    unstage(&git, &p, &["a.txt".into()]).await.unwrap();
+    discard(&git, &p, &["a.txt".into()], &["novo.txt".into()])
+        .await
+        .unwrap();
+    assert!(status(&git, &p).await.unwrap().files.is_empty());
+    assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "1\n");
+
+    ignore(&p, "*.log").await.unwrap();
+    ignore(&p, "*.log").await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(p.join(".gitignore")).unwrap(),
+        "*.log\n"
+    );
+}
+
+#[tokio::test]
+async fn unstage_works_before_the_first_commit() {
+    let (_d, git, p) = setup().await;
+    std::fs::write(p.join("a.txt"), "1\n").unwrap();
+    stage(&git, &p, &["a.txt".into()]).await.unwrap();
+    unstage(&git, &p, &["a.txt".into()]).await.unwrap();
+    let st = status(&git, &p).await.unwrap();
+    assert_eq!(st.files[0].staged, None);
+}
+
+#[tokio::test]
+async fn merge_conflict_is_detected_and_aborted() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "f.txt", "base\n", "base").await;
+    create_branch(&git, &p, "outra", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "f.txt", "deles\n", "deles").await;
+    checkout(&git, &p, "main").await.unwrap();
+    commit_file(&git, &p, "f.txt", "nosso\n", "nosso").await;
+
+    let err = merge(&git, &p, "outra").await.unwrap_err();
+    assert!(
+        err.message.contains("CONFLICT") || err.message.contains("conflict"),
+        "{}",
+        err.message
+    );
+    let gd = git_dir(&git, &p).await.unwrap();
+    assert_eq!(pending_op(&gd), Some(PendingOp::Merge));
+    assert!(
+        status(&git, &p)
+            .await
+            .unwrap()
+            .files
+            .iter()
+            .any(|f| f.conflicted)
+    );
+
+    resolve_pending(&git, &p, PendingOp::Merge, true)
+        .await
+        .unwrap();
+    assert_eq!(pending_op(&gd), None);
+    assert_eq!(std::fs::read_to_string(p.join("f.txt")).unwrap(), "nosso\n");
+}
+
+#[tokio::test]
+async fn conflict_resolved_then_continue() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "f.txt", "base\n", "base").await;
+    create_branch(&git, &p, "outra", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "f.txt", "deles\n", "deles").await;
+    checkout(&git, &p, "main").await.unwrap();
+    commit_file(&git, &p, "f.txt", "nosso\n", "nosso").await;
+    assert!(merge(&git, &p, "outra").await.is_err());
+
+    std::fs::write(p.join("f.txt"), "resolvido\n").unwrap();
+    stage(&git, &p, &["f.txt".into()]).await.unwrap();
+    resolve_pending(&git, &p, PendingOp::Merge, false)
+        .await
+        .unwrap();
+    assert_eq!(pending_op(&git_dir(&git, &p).await.unwrap()), None);
+    assert!(
+        head_subject(&git, &p)
+            .await
+            .starts_with("Merge branch 'outra'")
+    );
+}
+
+#[tokio::test]
+async fn rebase_cherry_pick_revert_and_reset() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "a\n", "a").await;
+    create_branch(&git, &p, "topico", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "t.txt", "t\n", "no tópico").await;
+    checkout(&git, &p, "main").await.unwrap();
+    commit_file(&git, &p, "b.txt", "b\n", "na main").await;
+
+    checkout(&git, &p, "topico").await.unwrap();
+    rebase(&git, &p, "main").await.unwrap();
+    let log = git
+        .read(&p, &["log", "--format=%s"])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        ["no tópico", "na main", "a"]
+    );
+
+    checkout(&git, &p, "main").await.unwrap();
+    cherry_pick(&git, &p, "topico").await.unwrap();
+    assert_eq!(head_subject(&git, &p).await, "no tópico");
+    revert(&git, &p, "HEAD").await.unwrap();
+    assert!(head_subject(&git, &p).await.starts_with("Revert"));
+    reset(&git, &p, "HEAD~2", ResetMode::Hard).await.unwrap();
+    assert_eq!(head_subject(&git, &p).await, "na main");
+}
+
+#[tokio::test]
+async fn stash_and_tags() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+    std::fs::write(p.join("a.txt"), "2\n").unwrap();
+    std::fs::write(p.join("solto.txt"), "x\n").unwrap();
+    stash_push(&git, &p, "guardado", true).await.unwrap();
+    assert!(status(&git, &p).await.unwrap().files.is_empty());
+    let stashes = list_stashes(&git, &p).await.unwrap();
+    assert_eq!(stashes.len(), 1);
+    assert!(stashes[0].message.contains("guardado"));
+    stash_action(&git, &p, 0, StashAction::Pop).await.unwrap();
+    assert_eq!(status(&git, &p).await.unwrap().files.len(), 2);
+    assert!(list_stashes(&git, &p).await.unwrap().is_empty());
+
+    create_tag(&git, &p, "v1", "HEAD", "").await.unwrap();
+    create_tag(&git, &p, "v2", "HEAD", "anotada").await.unwrap();
+    let tags: Vec<_> = list_refs(&git, &p)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == RefKind::Tag)
+        .collect();
+    assert_eq!(tags.len(), 2);
+    assert_eq!(
+        tags[0].target, tags[1].target,
+        "tag anotada aponta para o mesmo commit"
+    );
+    delete_tag(&git, &p, "v1").await.unwrap();
+}
+
+#[tokio::test]
+async fn push_fetch_pull_against_local_remote() {
+    let (d, git, p) = setup().await;
+    let bare = d.path().join("remoto.git");
+    git.write(
+        d.path(),
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    git.write(&p, &["remote", "add", "origin", bare.to_str().unwrap()])
+        .await
+        .unwrap();
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+
+    let q = JobQueue::new();
+    let job = |f: NetOp| {
+        let (git, p) = (git.clone(), p.clone());
+        q.submit("repo", JobKind::Write, "rede", move |ctx| f(git, p, ctx))
+            .1
+    };
+
+    job(|g, p, c| Box::pin(async move { push(&g, &p, "main", Some("origin"), false, &c).await }))
+        .await
+        .unwrap()
+        .unwrap();
+    let st = status(&git, &p).await.unwrap();
+    assert_eq!(st.upstream.as_deref(), Some("origin/main"));
+
+    // Outro clone avança o remoto; fetch mostra "atrás 1" e pull traz o commit.
+    let other = d.path().join("outro");
+    let q2 = JobQueue::new();
+    let (url, other2, git2) = (
+        bare.to_str().unwrap().to_owned(),
+        other.clone(),
+        git.clone(),
+    );
+    q2.submit("x", JobKind::Write, "clone", move |c| async move {
+        clone(&git2, &url, &other2, &c).await
+    })
+    .1
+    .await
+    .unwrap()
+    .unwrap();
+    for (k, v) in [
+        ("user.name", "Bia"),
+        ("user.email", "b@e"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git.write(&other, &["config", k, v]).await.unwrap();
+    }
+    commit_file(&git, &other, "b.txt", "2\n", "do outro").await;
+    git.write(&other, &["push", "-q"]).await.unwrap();
+
+    job(|g, p, c| Box::pin(async move { fetch(&g, &p, &c).await }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status(&git, &p).await.unwrap().behind, 1);
+    job(|g, p, c| Box::pin(async move { pull(&g, &p, &c).await }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(head_subject(&git, &p).await, "do outro");
+    assert_eq!(remotes(&git, &p).await.unwrap(), ["origin"]);
+}

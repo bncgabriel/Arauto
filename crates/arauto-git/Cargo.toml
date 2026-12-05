@@ -8,6 +8,8 @@ rust-version.workspace = true
 [dependencies]
 arauto-core.workspace = true
 gix.workspace = true
+serde.workspace = true
+ts-rs.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
