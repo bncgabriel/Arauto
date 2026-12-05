@@ -147,9 +147,12 @@ export class GraphView {
 
     afterNextRender(() => {
       const el = this.scroller().nativeElement;
-      const observer = new ResizeObserver(() => this.viewportHeight.set(el.clientHeight));
+      // Limitado à janela: se o layout esticar a área por engano, o canvas não
+      // passa do tamanho máximo do WebKit (e some) nem cria milhares de linhas.
+      const measure = () => this.viewportHeight.set(Math.min(el.clientHeight, window.innerHeight));
+      const observer = new ResizeObserver(measure);
       observer.observe(el);
-      this.viewportHeight.set(el.clientHeight);
+      measure();
       this.destroyRef.onDestroy(() => observer.disconnect());
     });
   }

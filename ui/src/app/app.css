@@ -122,18 +122,36 @@
   display: grid;
   flex: 1;
   grid-template-columns: 220px minmax(0, 1fr) 420px;
+  /* Uma linha que nunca cresce além da janela, por maior que seja o conteúdo. */
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Cada coluna é um contêiner posicionado; os painéis ocupam ele inteiro com
+   inset: 0 em vez de height: 100%, que o WebKit não resolve dentro de flex. */
+.workspace > app-sidebar,
+.center,
+.tab-body {
+  position: relative;
   min-height: 0;
 }
 
 .center {
   min-width: 0;
-  min-height: 0;
+}
+
+.center > app-graph-view,
+.tab-body > * {
+  position: absolute;
+  inset: 0;
 }
 
 .right {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   border-left: 1px solid var(--border);
 }
 
@@ -165,8 +183,7 @@
 }
 
 .tab-body {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 0;
 }
 
 .home {
