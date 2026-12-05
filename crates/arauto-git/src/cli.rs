@@ -188,6 +188,9 @@ async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) -> Result<
         ("gpg.program", "false"),
         ("gpg.ssh.program", "false"),
         ("gpg.x509.program", "false"),
+        // Resumos de submódulo rodam git dentro deles.
+        ("status.submoduleSummary", "false"),
+        ("diff.submodule", "short"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -542,6 +545,82 @@ mod tests {
                 ("filter.b.required".to_owned(), "false".to_owned()),
             ]
         );
+    }
+
+    /// Filtro configurado dentro de um submódulo já inicializado não roda numa leitura.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_do_not_run_submodule_filters() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let sub_src = dir.path().join("sub");
+        std::fs::create_dir(&sub_src).unwrap();
+        git.write(&sub_src, &["init", "-q"]).await.unwrap();
+        std::fs::write(sub_src.join("s.txt"), "1\n").unwrap();
+        std::fs::write(sub_src.join(".gitattributes"), "* filter=sub\n").unwrap();
+        git.write(&sub_src, &["add", "."]).await.unwrap();
+        git.write(
+            &sub_src,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "s",
+            ],
+        )
+        .await
+        .unwrap();
+        let p = dir.path().join("repo");
+        std::fs::create_dir(&p).unwrap();
+        git.write(&p, &["init", "-q"]).await.unwrap();
+        git.write(
+            &p,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub_src.to_str().unwrap(),
+                "sub",
+            ],
+        )
+        .await
+        .unwrap();
+        let marker = dir.path().join("executou");
+        let script = dir.path().join("filtro.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let inner = p.join("sub");
+        git.write(
+            &inner,
+            &["config", "filter.sub.clean", script.to_str().unwrap()],
+        )
+        .await
+        .unwrap();
+        std::fs::write(inner.join("s.txt"), "2\n").unwrap();
+
+        crate::status::status(&git, &p).await.unwrap();
+        crate::diff::file_diff(&git, &p, "sub", false, false)
+            .await
+            .unwrap();
+        assert!(!marker.exists(), "o filtro do submódulo rodou numa leitura");
+
+        // Controle: o git sem a proteção entra no submódulo e executa o filtro.
+        std::process::Command::new("git")
+            .current_dir(&p)
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap();
+        assert!(marker.exists(), "o controle deveria ter executado o filtro");
     }
 
     /// Nem o filtro clean configurado no repositório roda numa leitura.

@@ -164,6 +164,8 @@ pub async fn status(git: &GitCli, repo: &Path) -> Result<WorkingStatus, AppError
                 "-z",
                 "--branch",
                 "--untracked-files=all",
+                // Ver `diff::DIFF_FLAGS`: não roda nada dentro dos submódulos.
+                "--ignore-submodules=dirty",
             ],
             RunOpts {
                 read_only: true,

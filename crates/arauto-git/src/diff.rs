@@ -213,7 +213,18 @@ impl FileDiff {
 
 /// `--no-ext-diff` e `--no-textconv`: não executar programas definidos na
 /// configuração do repositório só para mostrar um diff.
-const DIFF_FLAGS: &[&str] = &["--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M"];
+/// `--ignore-submodules=dirty`: não entra na árvore de trabalho dos submódulos
+/// (onde rodariam filtros da configuração deles); mudança do commit apontado
+/// pelo submódulo continua aparecendo. Na linha de comando, vence o
+/// `submodule.<nome>.ignore` do `.gitmodules`.
+const DIFF_FLAGS: &[&str] = &[
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
+    "-U3",
+    "-M",
+];
 
 fn diff_args<'a>(head: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
     let mut v = vec!["--literal-pathspecs", "-c", "core.quotePath=false"];
