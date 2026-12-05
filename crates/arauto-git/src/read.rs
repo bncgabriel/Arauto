@@ -244,4 +244,41 @@ mod tests {
         }
         insta::assert_snapshot!(out);
     }
+
+    #[test]
+    fn reads_sha256_repositories() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .current_dir(p)
+                .args([
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "--object-format=sha256", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "um"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "dois"]);
+
+        let repo = open_repo(p).unwrap();
+        let tips: Vec<_> = ref_tips(&repo)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.commit)
+            .collect();
+        let h = walk_history(&repo, tips, |_, _| {}).unwrap();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h.id(0).to_string().len(), 64, "id SHA-256 tem 64 dígitos");
+        assert_eq!(h.parents(0), &[h.id(1)]);
+    }
 }

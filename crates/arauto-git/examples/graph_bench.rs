@@ -13,14 +13,24 @@ fn ms(d: Duration) -> String {
 }
 
 fn main() {
-    let path: PathBuf = std::env::args().nth(1).expect("uso: graph_bench <repo>").into();
+    let path: PathBuf = std::env::args()
+        .nth(1)
+        .expect("uso: graph_bench <repo>")
+        .into();
     let t0 = Instant::now();
 
     let repo = open_repo(&path).expect("abrir repositório");
     let t_open = t0.elapsed();
     let tips = ref_tips(&repo).expect("ler refs");
     let t_refs = t0.elapsed();
-    println!("commit-graph: {}", if repo.commit_graph_if_enabled().ok().flatten().is_some() { "sim" } else { "não" });
+    println!(
+        "commit-graph: {}",
+        if repo.commit_graph_if_enabled().ok().flatten().is_some() {
+            "sim"
+        } else {
+            "não"
+        }
+    );
 
     // Primeira tela: ~60 linhas. O motor de lanes roda junto, como na interface.
     const FIRST_SCREEN: usize = 60;
@@ -48,7 +58,10 @@ fn main() {
     println!("largura máxima:       {max_width} lanes");
     println!("abrir repositório:   {}", ms(t_open));
     println!("ler refs:            {}", ms(t_refs - t_open));
-    println!("primeira tela ({FIRST_SCREEN}):  {}", ms(first_screen.unwrap_or(t_walk)));
+    println!(
+        "primeira tela ({FIRST_SCREEN}):  {}",
+        ms(first_screen.unwrap_or(t_walk))
+    );
     println!("histórico + lanes:   {}", ms(t_walk));
     println!("só lanes ({} linhas): {}", rows.len(), ms(layout_only));
 }
