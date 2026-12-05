@@ -102,7 +102,7 @@
     <h3 class="diff-title">
       {{ sel.path }} <span class="hint">{{ sel.staged ? 'no stage' : 'fora do stage' }}</span>
     </h3>
-    @if (diff.value(); as d) {
+    @if (shownDiff(); as d) {
       <app-diff-view
         [diff]="d"
         [mode]="sel.untracked ? 'readonly' : sel.staged ? 'staged' : 'unstaged'"

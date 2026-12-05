@@ -154,6 +154,44 @@ pub fn parse(out: &[u8]) -> Result<WorkingStatus, AppError> {
     Ok(st)
 }
 
+/// Dos caminhos (relativos à raiz do repositório), os que o git ignora
+/// (`.gitignore`, `info/exclude`, `core.excludesFile`). Arquivos rastreados
+/// nunca contam como ignorados.
+pub async fn ignored(
+    git: &GitCli,
+    repo: &Path,
+    paths: &[String],
+) -> Result<std::collections::HashSet<String>, AppError> {
+    if paths.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut input = Vec::new();
+    for p in paths {
+        input.extend_from_slice(p.as_bytes());
+        input.push(0);
+    }
+    let out = git
+        .run(
+            repo,
+            // check-ignore recebe nomes de arquivo, não padrões: `*` é literal.
+            &["check-ignore", "--stdin", "-z"],
+            RunOpts {
+                stdin: Some(&input),
+                // 1 = nenhum caminho ignorado.
+                ok_codes: &[1],
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect())
+}
+
 pub async fn status(git: &GitCli, repo: &Path) -> Result<WorkingStatus, AppError> {
     let out = git
         .run(
@@ -235,5 +273,35 @@ mod tests {
         let st = status(&git, p).await.unwrap();
         assert_eq!(st.branch.as_deref(), Some("main"));
         assert_eq!(st.files[0].unstaged, Some(ChangeKind::Untracked));
+    }
+
+    #[tokio::test]
+    async fn ignored_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path();
+        git.write(p, &["init", "-q"]).await.unwrap();
+        std::fs::write(p.join(".gitignore"), "/target\n*.log\n").unwrap();
+        std::fs::write(p.join("rastreado.log"), "x\n").unwrap();
+        git.write(p, &["add", "-f", "rastreado.log"]).await.unwrap();
+        let paths: Vec<String> = [
+            "target/debug/arauto",
+            "src/main.rs",
+            "build.log",
+            "rastreado.log",
+            "*",
+        ]
+        .map(String::from)
+        .to_vec();
+        let got = ignored(&git, p, &paths).await.unwrap();
+        let mut got: Vec<_> = got.into_iter().collect();
+        got.sort();
+        assert_eq!(got, ["build.log", "target/debug/arauto"]);
+        assert!(
+            ignored(&git, p, &["src/a.rs".into()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -93,6 +93,26 @@ fn startup_repo() -> Option<String> {
 
 // --- Abrir, fechar, atualizar ---
 
+/// Caminho digitado pelo usuário: sem espaços nas pontas e com `~` no começo
+/// trocado pela pasta pessoal (o shell faz isso, o sistema de arquivos não).
+fn user_path(input: &str) -> PathBuf {
+    let input = input.trim();
+    let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if input == "~"
+        && let Some(h) = home()
+    {
+        return PathBuf::from(h);
+    }
+    if let Some(rest) = input
+        .strip_prefix("~/")
+        .or_else(|| input.strip_prefix("~\\"))
+        && let Some(h) = home()
+    {
+        return PathBuf::from(h).join(rest);
+    }
+    PathBuf::from(input)
+}
+
 async fn load_session(path: PathBuf, ctx: Option<JobContext>) -> Result<Arc<RepoSession>> {
     tauri::async_runtime::spawn_blocking(move || {
         RepoSession::open(&path, |n| {
@@ -112,9 +132,15 @@ async fn register(
 ) -> Result<RepoSummary> {
     let id = state.next_id();
     let git_dir = refs::git_dir(&state.git()?, session.path()).await?;
-    let watcher = watcher::watch(app.clone(), id, session.path().to_owned(), git_dir)
-        .map_err(|e| tracing::warn!(error = %e, "sem observação de arquivos"))
-        .ok();
+    let watcher = watcher::watch(
+        app.clone(),
+        state.git()?,
+        id,
+        session.path().to_owned(),
+        git_dir,
+    )
+    .map_err(|e| tracing::warn!(error = %e, "sem observação de arquivos"))
+    .ok();
     let summary = RepoSummary::of(id, &session);
     state.repos.lock().unwrap().insert(
         id,
@@ -132,7 +158,7 @@ async fn repo_open(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<RepoSummary> {
-    let target = PathBuf::from(&path);
+    let target = user_path(&path);
     let (_, handle) = state
         .jobs
         .submit(path, JobKind::Read, "Abrir repositório", move |ctx| {
@@ -165,7 +191,7 @@ async fn repo_init(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<RepoSummary> {
-    let target = PathBuf::from(path);
+    let target = user_path(&path);
     ops::init(&state.git()?, &target).await?;
     let session = load_session(target, None).await?;
     register(&app, &state, session).await
@@ -179,7 +205,7 @@ async fn repo_clone(
     dest: String,
 ) -> Result<RepoSummary> {
     let git = state.git()?;
-    let target = PathBuf::from(&dest);
+    let target = user_path(&dest);
     let t = target.clone();
     let (_, handle) = state.jobs.submit(
         dest,
@@ -519,4 +545,18 @@ async fn merge_into(
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_home() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(user_path("  ~/projetos/app "), home.join("projetos/app"));
+        assert_eq!(user_path("~"), home);
+        assert_eq!(user_path("/tmp/~x"), PathBuf::from("/tmp/~x"));
+        assert_eq!(user_path("~outro/x"), PathBuf::from("~outro/x"));
+    }
 }

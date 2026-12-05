@@ -91,7 +91,9 @@ export class RepoStore {
     const r = this.repo();
     if (!r) return;
     try {
-      this.status.set(await this.ipc.call('repo_status', { repo: r.id }));
+      const next = await this.ipc.call('repo_status', { repo: r.id });
+      // Status igual ao atual não redesenha nada (o watcher avisa com folga).
+      if (JSON.stringify(next) !== JSON.stringify(this.status())) this.status.set(next);
     } catch (e) {
       this.error.set(e instanceof IpcError ? e.message : String(e));
     }
