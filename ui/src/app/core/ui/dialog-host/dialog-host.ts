@@ -7,6 +7,8 @@ import {
   viewChild,
 } from '@angular/core';
 
+import { openUrl } from '@tauri-apps/plugin-opener';
+
 import { DialogService } from '../dialog.service';
 
 @Component({
@@ -48,6 +50,11 @@ export class DialogHost {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       (event.currentTarget as HTMLFormElement).requestSubmit();
     }
+  }
+
+  /** Só links https; o resto não sai do app. */
+  protected openHelp(url: string): void {
+    if (url.startsWith('https://')) void openUrl(url);
   }
 
   protected cancel(): void {

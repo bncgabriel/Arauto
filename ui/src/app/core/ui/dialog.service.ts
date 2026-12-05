@@ -5,6 +5,8 @@ export interface DialogField {
   value?: string;
   placeholder?: string;
   multiline?: boolean;
+  /** Campo de senha ou token: não mostra o que é digitado. */
+  secret?: boolean;
 }
 
 export interface DialogRequest {
@@ -15,6 +17,8 @@ export interface DialogRequest {
   confirmText: string;
   /** Ação destrutiva: botão em vermelho. */
   danger?: boolean;
+  /** Link de ajuda exibido abaixo da mensagem (abre no navegador do sistema). */
+  help?: string;
   /** Caixas de seleção opcionais (ex.: "incluir não rastreados"). */
   checks?: { label: string; value: boolean }[];
 }

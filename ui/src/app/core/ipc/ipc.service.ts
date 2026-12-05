@@ -5,6 +5,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
 import type { CommitDetails } from './bindings/CommitDetails';
+import type { ForgeAccount } from './bindings/ForgeAccount';
+import type { ForgeRepo } from './bindings/ForgeRepo';
 import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
 import type { JobEvent } from './bindings/JobEvent';
@@ -59,6 +61,10 @@ interface Commands {
   delete_branch: { args: R & { name: string; force: boolean }; result: void };
   delete_remote_branch: { args: R & { name: string }; result: void };
   merge: { args: R & { rev: string }; result: void };
+  repo_forge: { args: R; result: ForgeRepo | null };
+  forge_account: { args: { host: string }; result: ForgeAccount | null };
+  forge_login: { args: { host: string; token: string }; result: ForgeAccount };
+  forge_logout: { args: { host: string }; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };
     result: void;

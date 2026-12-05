@@ -2,6 +2,8 @@
 //! negócio mora aqui; cada comando só traduz entre a interface e os crates.
 
 mod commands;
+mod credential;
+mod secrets;
 mod state;
 mod watcher;
 
@@ -16,6 +18,11 @@ pub const JOB_EVENT: &str = "job://event";
 /// Algo mudou no repositório (`RepoChanged`).
 pub const REPO_CHANGED: &str = "repo://changed";
 
+/// Modo ajudante de credencial do git (`arauto --git-credential <ação>`).
+pub fn git_credential(action: Option<&str>) -> i32 {
+    credential::run(action)
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -26,8 +33,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let git = tauri::async_runtime::block_on(GitCli::discover());
+            let git = tauri::async_runtime::block_on(GitCli::discover())
+                .map(|g| g.with_credential_helper(credential::helper_command()));
             match &git {
                 Ok(g) => tracing::info!(version = %g.version(), "git encontrado"),
                 Err(e) => tracing::warn!(error = %e, "problema com o git do sistema"),
