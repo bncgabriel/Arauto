@@ -1,0 +1,483 @@
+//! Comandos IPC. Leituras rodam fora da thread principal; escritas passam pela
+//! fila de operações (uma por vez por repositório) e, ao terminar, o grafo é
+//! recalculado e a interface recebe `repo://changed`.
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
+use arauto_git::GitCli;
+use arauto_git::diff::{self, FileDiff, HunkAction};
+use arauto_git::ops::{self, ResetMode, StashAction};
+use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
+use arauto_git::status::{self, WorkingStatus};
+use arauto_repo::RepoSession;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+use ts_rs::TS;
+
+use crate::REPO_CHANGED;
+use crate::state::{AppInfo, AppState, OpenRepo, RepoSummary, build_app_info};
+use crate::watcher::{self, RepoChanged};
+
+type Result<T> = std::result::Result<T, AppError>;
+
+fn internal(e: impl std::fmt::Display) -> AppError {
+    AppError::new(ErrorCode::Internal, e.to_string())
+}
+
+pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        app_info,
+        repo_open,
+        repo_close,
+        repo_refresh,
+        repo_init,
+        repo_clone,
+        graph_window,
+        graph_search,
+        graph_index_of,
+        repo_status,
+        file_diff,
+        commit_diff,
+        commit_details,
+        apply_hunk,
+        stage_paths,
+        unstage_paths,
+        discard_paths,
+        ignore_pattern,
+        commit,
+        last_commit_message,
+        checkout,
+        checkout_remote,
+        checkout_detached,
+        create_branch,
+        rename_branch,
+        delete_branch,
+        delete_remote_branch,
+        merge,
+        rebase,
+        cherry_pick,
+        revert,
+        reset,
+        resolve_pending,
+        stash_push,
+        stash_action,
+        create_tag,
+        delete_tag,
+        push_tag,
+        fetch,
+        pull,
+        push,
+    ]
+}
+
+#[tauri::command]
+fn app_info(state: State<'_, AppState>) -> AppInfo {
+    build_app_info(&state.git)
+}
+
+// --- Abrir, fechar, atualizar ---
+
+async fn load_session(path: PathBuf, ctx: Option<JobContext>) -> Result<Arc<RepoSession>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        RepoSession::open(&path, |n| {
+            if let Some(ctx) = &ctx {
+                ctx.progress(format!("{n} commits lidos"), None);
+            }
+        })
+    })
+    .await
+    .map_err(internal)?
+}
+
+async fn register(
+    app: &AppHandle,
+    state: &AppState,
+    session: Arc<RepoSession>,
+) -> Result<RepoSummary> {
+    let id = state.next_id();
+    let git_dir = refs::git_dir(&state.git()?, session.path()).await?;
+    let watcher = watcher::watch(app.clone(), id, session.path().to_owned(), git_dir)
+        .map_err(|e| tracing::warn!(error = %e, "sem observação de arquivos"))
+        .ok();
+    let summary = RepoSummary::of(id, &session);
+    state.repos.lock().unwrap().insert(
+        id,
+        OpenRepo {
+            session,
+            _watcher: watcher,
+        },
+    );
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn repo_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<RepoSummary> {
+    let target = PathBuf::from(&path);
+    let (_, handle) = state
+        .jobs
+        .submit(path, JobKind::Read, "Abrir repositório", move |ctx| {
+            load_session(target, Some(ctx))
+        });
+    let session = handle.await.map_err(internal)??;
+    register(&app, &state, session).await
+}
+
+#[tauri::command]
+fn repo_close(state: State<'_, AppState>, repo: u32) {
+    state.repos.lock().unwrap().remove(&repo);
+}
+
+/// Recalcula o grafo (refs mudaram) mantendo o mesmo id.
+#[tauri::command]
+async fn repo_refresh(state: State<'_, AppState>, repo: u32) -> Result<RepoSummary> {
+    let path = state.session(repo)?.path().to_owned();
+    let session = load_session(path, None).await?;
+    let summary = RepoSummary::of(repo, &session);
+    if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
+        open.session = session;
+    }
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn repo_init(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<RepoSummary> {
+    let target = PathBuf::from(path);
+    ops::init(&state.git()?, &target).await?;
+    let session = load_session(target, None).await?;
+    register(&app, &state, session).await
+}
+
+#[tauri::command]
+async fn repo_clone(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    dest: String,
+) -> Result<RepoSummary> {
+    let git = state.git()?;
+    let target = PathBuf::from(&dest);
+    let t = target.clone();
+    let (_, handle) = state.jobs.submit(
+        dest,
+        JobKind::Write,
+        "Clonar repositório",
+        move |ctx| async move { ops::clone(&git, &url, &t, &ctx).await },
+    );
+    handle.await.map_err(internal)??;
+    let session = load_session(target, None).await?;
+    register(&app, &state, session).await
+}
+
+// --- Grafo ---
+
+/// Linhas `start..start + count` do grafo no formato binário de `arauto_repo::wire`.
+#[tauri::command]
+async fn graph_window(
+    state: State<'_, AppState>,
+    repo: u32,
+    start: u32,
+    count: u32,
+) -> Result<tauri::ipc::Response> {
+    let session = state.session(repo)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let (start, count) = (start as usize, count.min(2000) as usize);
+        let rows = session.window(start, count)?;
+        Ok::<_, AppError>(arauto_repo::wire::encode_window(
+            start,
+            session.len(),
+            session.max_width(),
+            &rows,
+        ))
+    })
+    .await
+    .map_err(internal)??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct SearchHit {
+    pub index: u32,
+    pub id: String,
+    pub summary: String,
+    pub author_name: String,
+    pub author_time: i64,
+}
+
+#[tauri::command]
+async fn graph_search(
+    state: State<'_, AppState>,
+    repo: u32,
+    query: String,
+) -> Result<Vec<SearchHit>> {
+    let session = state.session(repo)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(session
+            .search(&query, 100)?
+            .into_iter()
+            .map(|h| SearchHit {
+                index: h.index as u32,
+                id: h.id,
+                summary: h.summary,
+                author_name: h.author_name,
+                author_time: h.author_time,
+            })
+            .collect())
+    })
+    .await
+    .map_err(internal)?
+}
+
+#[tauri::command]
+async fn graph_index_of(state: State<'_, AppState>, repo: u32, id: String) -> Result<Option<u32>> {
+    let session = state.session(repo)?;
+    tauri::async_runtime::spawn_blocking(move || session.index_of(&id).map(|i| i as u32))
+        .await
+        .map_err(internal)
+}
+
+// --- Leituras ---
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct RepoStatus {
+    pub working: WorkingStatus,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<PendingOp>,
+    pub refs: Vec<RefInfo>,
+    pub stashes: Vec<StashInfo>,
+    pub remotes: Vec<String>,
+}
+
+#[tauri::command]
+async fn repo_status(state: State<'_, AppState>, repo: u32) -> Result<RepoStatus> {
+    let (git, path) = (state.git()?, state.session(repo)?.path().to_owned());
+    let (working, refs_list, stashes, remotes, git_dir) = tokio::try_join!(
+        status::status(&git, &path),
+        refs::list_refs(&git, &path),
+        refs::list_stashes(&git, &path),
+        ops::remotes(&git, &path),
+        refs::git_dir(&git, &path),
+    )?;
+    Ok(RepoStatus {
+        working,
+        pending: refs::pending_op(&git_dir),
+        refs: refs_list,
+        stashes,
+        remotes,
+    })
+}
+
+#[tauri::command]
+async fn file_diff(
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    staged: bool,
+    untracked: bool,
+) -> Result<FileDiff> {
+    let root = state.session(repo)?.path().to_owned();
+    diff::file_diff(&state.git()?, &root, &path, staged, untracked).await
+}
+
+#[tauri::command]
+async fn commit_diff(
+    state: State<'_, AppState>,
+    repo: u32,
+    commit: String,
+) -> Result<Vec<FileDiff>> {
+    let root = state.session(repo)?.path().to_owned();
+    diff::commit_diff(&state.git()?, &root, &commit).await
+}
+
+#[tauri::command]
+async fn commit_details(
+    state: State<'_, AppState>,
+    repo: u32,
+    commit: String,
+) -> Result<CommitDetails> {
+    let root = state.session(repo)?.path().to_owned();
+    refs::commit_details(&state.git()?, &root, &commit).await
+}
+
+#[tauri::command]
+async fn last_commit_message(state: State<'_, AppState>, repo: u32) -> Result<String> {
+    let root = state.session(repo)?.path().to_owned();
+    ops::last_message(&state.git()?, &root).await
+}
+
+// --- Escritas ---
+
+/// Roda `f` pela fila (escrita, uma por vez no repositório). Ao terminar, com
+/// sucesso ou não (um merge com conflito também muda o repositório), recalcula
+/// o grafo e avisa a interface.
+async fn write<F, Fut>(
+    app: &AppHandle,
+    state: &AppState,
+    repo: u32,
+    label: &str,
+    f: F,
+) -> Result<()>
+where
+    F: FnOnce(GitCli, PathBuf, JobContext) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    let path = state.session(repo)?.path().to_owned();
+    let git = state.git()?;
+    let key = path.display().to_string();
+    let (_, handle) = state
+        .jobs
+        .submit(key, JobKind::Write, label, move |ctx| f(git, path, ctx));
+    let result = handle.await.map_err(internal)?;
+    match repo_refresh_inner(state, repo).await {
+        Ok(()) => {
+            let _ = app.emit(
+                REPO_CHANGED,
+                RepoChanged {
+                    repo,
+                    refs: true,
+                    files: true,
+                },
+            );
+        }
+        Err(e) => tracing::warn!(error = %e, "falha ao atualizar o grafo"),
+    }
+    result
+}
+
+async fn repo_refresh_inner(state: &AppState, repo: u32) -> Result<()> {
+    let path = state.session(repo)?.path().to_owned();
+    let session = load_session(path, None).await?;
+    if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
+        open.session = session;
+    }
+    Ok(())
+}
+
+/// Gera um comando de escrita simples: `nome(repo, args…) => ops::f(&git, &path, args…)`.
+macro_rules! write_cmd {
+    ($name:ident, $label:expr, ($($arg:ident: $ty:ty),*), |$git:ident, $path:ident| $body:expr) => {
+        #[tauri::command]
+        async fn $name(app: AppHandle, state: State<'_, AppState>, repo: u32, $($arg: $ty),*) -> Result<()> {
+            write(&app, &state, repo, $label, move |$git, $path, _ctx| async move { $body.await }).await
+        }
+    };
+}
+
+/// Mesmo que `write_cmd`, para operações de rede (recebem o contexto do job).
+macro_rules! net_cmd {
+    ($name:ident, $label:expr, ($($arg:ident: $ty:ty),*), |$git:ident, $path:ident, $ctx:ident| $body:expr) => {
+        #[tauri::command]
+        async fn $name(app: AppHandle, state: State<'_, AppState>, repo: u32, $($arg: $ty),*) -> Result<()> {
+            write(&app, &state, repo, $label, move |$git, $path, $ctx| async move { $body.await }).await
+        }
+    };
+}
+
+write_cmd!(apply_hunk, "Aplicar trecho", (path: String, index: u32, header: String, action: HunkAction),
+    |git, root| diff::apply_hunk(&git, &root, &path, index as usize, &header, action));
+write_cmd!(stage_paths, "Stage", (paths: Vec<String>), |git, root| ops::stage(&git, &root, &paths));
+write_cmd!(unstage_paths, "Unstage", (paths: Vec<String>), |git, root| ops::unstage(&git, &root, &paths));
+write_cmd!(discard_paths, "Descartar mudanças", (tracked: Vec<String>, untracked: Vec<String>),
+    |git, root| ops::discard(&git, &root, &tracked, &untracked));
+write_cmd!(ignore_pattern, "Ignorar", (pattern: String), |_git, root| ops::ignore(&root, &pattern));
+write_cmd!(commit, "Commit", (message: String, amend: bool), |git, root| ops::commit(&git, &root, &message, amend));
+write_cmd!(checkout, "Checkout", (branch: String), |git, root| ops::checkout(&git, &root, &branch));
+write_cmd!(checkout_remote, "Checkout", (branch: String), |git, root| ops::checkout_remote(&git, &root, &branch));
+write_cmd!(checkout_detached, "Checkout", (rev: String), |git, root| ops::checkout_detached(&git, &root, &rev));
+write_cmd!(create_branch, "Criar branch", (name: String, start: String, switch: bool),
+    |git, root| ops::create_branch(&git, &root, &name, &start, switch));
+write_cmd!(rename_branch, "Renomear branch", (old: String, new: String),
+    |git, root| ops::rename_branch(&git, &root, &old, &new));
+write_cmd!(delete_branch, "Apagar branch", (name: String, force: bool),
+    |git, root| ops::delete_branch(&git, &root, &name, force));
+write_cmd!(merge, "Merge", (rev: String), |git, root| ops::merge(&git, &root, &rev));
+write_cmd!(rebase, "Rebase", (onto: String), |git, root| ops::rebase(&git, &root, &onto));
+write_cmd!(cherry_pick, "Cherry-pick", (rev: String), |git, root| ops::cherry_pick(&git, &root, &rev));
+write_cmd!(revert, "Revert", (rev: String), |git, root| ops::revert(&git, &root, &rev));
+write_cmd!(reset, "Reset", (rev: String, mode: ResetMode), |git, root| ops::reset(&git, &root, &rev, mode));
+write_cmd!(resolve_pending, "Continuar ou abortar", (op: PendingOp, abort: bool),
+    |git, root| ops::resolve_pending(&git, &root, op, abort));
+write_cmd!(stash_push, "Stash", (message: String, include_untracked: bool),
+    |git, root| ops::stash_push(&git, &root, &message, include_untracked));
+write_cmd!(stash_action, "Stash", (index: u32, action: StashAction),
+    |git, root| ops::stash_action(&git, &root, index, action));
+write_cmd!(create_tag, "Criar tag", (name: String, rev: String, message: String),
+    |git, root| ops::create_tag(&git, &root, &name, &rev, &message));
+write_cmd!(delete_tag, "Apagar tag", (name: String), |git, root| ops::delete_tag(&git, &root, &name));
+
+net_cmd!(fetch, "Fetch", (), |git, root, ctx| ops::fetch(
+    &git, &root, &ctx
+));
+net_cmd!(pull, "Pull", (), |git, root, ctx| ops::pull(
+    &git, &root, &ctx
+));
+net_cmd!(push_tag, "Enviar tag", (remote: String, name: String),
+    |git, root, ctx| ops::push_tag(&git, &root, &remote, &name, &ctx));
+net_cmd!(delete_remote_branch, "Apagar branch remota", (name: String),
+    |git, root, ctx| ops::delete_remote_branch(&git, &root, &name, &ctx));
+
+/// Envia a branch atual; sem upstream, publica no primeiro remoto (`origin` se existir).
+#[tauri::command]
+async fn push(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    force_with_lease: bool,
+) -> Result<()> {
+    write(
+        &app,
+        &state,
+        repo,
+        "Push",
+        move |git, root, ctx| async move {
+            let st = status::status(&git, &root).await?;
+            let branch = st.branch.ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::GitFailed,
+                    "HEAD destacado: não há branch para enviar",
+                )
+                .with_action("Crie uma branch a partir deste commit")
+            })?;
+            let remote = if st.upstream.is_some() {
+                None
+            } else {
+                let remotes = ops::remotes(&git, &root).await?;
+                let chosen = remotes
+                    .iter()
+                    .find(|r| *r == "origin")
+                    .or(remotes.first())
+                    .cloned()
+                    .ok_or_else(|| {
+                        AppError::new(
+                            ErrorCode::GitFailed,
+                            "O repositório não tem remoto configurado",
+                        )
+                    })?;
+                Some(chosen)
+            };
+            ops::push(
+                &git,
+                &root,
+                &branch,
+                remote.as_deref(),
+                force_with_lease,
+                &ctx,
+            )
+            .await
+        },
+    )
+    .await
+}

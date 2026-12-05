@@ -335,7 +335,10 @@ pub async fn apply_hunk(
         )
         .with_action("Atualize o diff e tente de novo")
     };
-    if diff.hunks.get(index).map(|h| h.header.as_str()) != Some(expected_header) {
+    // O patch só pode tocar o arquivo pedido, e o hunk tem que ser o que foi exibido.
+    if diff.path != path
+        || diff.hunks.get(index).map(|h| h.header.as_str()) != Some(expected_header)
+    {
         return Err(stale());
     }
     let patch = diff.hunk_patch(index).ok_or_else(stale)?;

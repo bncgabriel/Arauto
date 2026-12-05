@@ -20,6 +20,8 @@ arauto-repo.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.0", features = [] }
+tauri-plugin-dialog = "2"
+notify = "9"
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
