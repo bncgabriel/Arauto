@@ -4,3 +4,5 @@ node_modules/
 /ui/.angular/
 /fixtures/out/
 .DS_Store
+*.pending-snap
+*.snap.new

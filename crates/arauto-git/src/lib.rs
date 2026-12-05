@@ -3,7 +3,9 @@
 //! comportem como no terminal.
 
 pub mod cli;
+pub mod read;
 pub mod version;
 
 pub use cli::{GitCli, GitOutput};
+pub use read::{History, RefTip, open_repo};
 pub use version::{GitVersion, MIN_GIT_VERSION};

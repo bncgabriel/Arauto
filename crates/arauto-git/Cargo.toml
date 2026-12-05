@@ -7,9 +7,12 @@ rust-version.workspace = true
 
 [dependencies]
 arauto-core.workspace = true
+gix.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+arauto-graph.workspace = true
+insta.workspace = true

@@ -9,6 +9,8 @@ pub enum ErrorCode {
     GitNotFound,
     GitTooOld,
     GitFailed,
+    /// Falha ao ler o repositório (gitoxide).
+    RepoRead,
     Cancelled,
     Io,
     Internal,

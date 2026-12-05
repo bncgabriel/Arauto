@@ -1,0 +1,17 @@
+---
+source: crates/arauto-git/src/read.rs
+assertion_line: 205
+expression: out
+---
+*     m2
+*     merge feature-a de novo
+* |   merge feature-b
+| * | a3
+| | * b2
+| | * merge main em feature-b
+* | | merge feature-a
+| | * b1
+* |   m1
+| *   a2
+| *   a1
+*     base
