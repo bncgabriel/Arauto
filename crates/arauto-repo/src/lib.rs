@@ -1,0 +1,220 @@
+//! Sessão de um repositório aberto: histórico, checkpoints do grafo e refs,
+//! montados numa passada só, e janelas de linhas prontas para a interface.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use arauto_core::{AppError, ErrorCode};
+use arauto_git::read::{History, RefTip, open_repo, ref_tips, walk_history};
+use arauto_graph::{Checkpoints, LaneState, Row};
+use gix::ObjectId;
+
+pub mod wire;
+
+/// Linhas entre checkpoints: janela visível recalculada com no máximo isso de sobra.
+const CHECKPOINT_EVERY: usize = 256;
+
+/// Um commit pronto para uma linha da lista.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowRow {
+    pub id: ObjectId,
+    pub row: Row,
+    pub summary: String,
+    pub author_name: String,
+    pub author_time: i64,
+    /// Nomes curtos das refs que apontam para o commit (`main`, `origin/main`, `v1.0`, `HEAD`).
+    pub refs: Vec<String>,
+}
+
+pub struct RepoSession {
+    path: PathBuf,
+    repo: gix::ThreadSafeRepository,
+    history: History,
+    checkpoints: Checkpoints<ObjectId>,
+    refs_by_commit: HashMap<ObjectId, Vec<String>>,
+    head: Option<ObjectId>,
+    max_width: usize,
+}
+
+fn short_ref(name: &str) -> &str {
+    ["refs/heads/", "refs/remotes/", "refs/tags/"]
+        .iter()
+        .find_map(|p| name.strip_prefix(p))
+        .unwrap_or(name)
+}
+
+impl RepoSession {
+    /// Abre o repositório e calcula o grafo inteiro. `on_progress` recebe o
+    /// número de commits lidos de tempos em tempos.
+    pub fn open(path: &Path, mut on_progress: impl FnMut(usize)) -> Result<Arc<Self>, AppError> {
+        let repo = open_repo(path)?;
+        let path = repo
+            .workdir()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| repo.git_dir().to_path_buf());
+        let tips = ref_tips(&repo)?;
+
+        let mut refs_by_commit: HashMap<ObjectId, Vec<String>> = HashMap::new();
+        let mut head = None;
+        for t in &tips {
+            if t.name == "HEAD" {
+                head = Some(t.commit);
+            }
+            refs_by_commit
+                .entry(t.commit)
+                .or_default()
+                .push(short_ref(&t.name).to_owned());
+        }
+
+        let mut checkpoints = Checkpoints::new(CHECKPOINT_EVERY);
+        let mut lanes = LaneState::new();
+        let mut max_width = 0;
+        let history = walk_history(&repo, tips.iter().map(|t: &RefTip| t.commit), |h, i| {
+            checkpoints.observe(&lanes);
+            lanes.push(h.id(i), h.parents(i));
+            max_width = max_width.max(lanes.width());
+            if i % 10_000 == 0 {
+                on_progress(i);
+            }
+        })?;
+        on_progress(history.len());
+
+        Ok(Arc::new(Self {
+            path,
+            repo: repo.into_sync(),
+            history,
+            checkpoints,
+            refs_by_commit,
+            head,
+            max_width,
+        }))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn len(&self) -> usize {
+        self.history.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.history.is_empty()
+    }
+
+    pub fn head(&self) -> Option<ObjectId> {
+        self.head
+    }
+
+    /// Maior largura (em lanes) do grafo inteiro.
+    pub fn max_width(&self) -> usize {
+        self.max_width
+    }
+
+    /// Linhas `start..start + count`, com os dados de cada commit.
+    pub fn window(&self, start: usize, count: usize) -> Result<Vec<WindowRow>, AppError> {
+        let rows = self.checkpoints.rows(start, count, |i| {
+            (self.history.id(i), self.history.parents(i))
+        });
+        let repo = self.repo.to_thread_local();
+        rows.into_iter()
+            .enumerate()
+            .map(|(k, row)| {
+                let id = self.history.id(start + k);
+                let commit = repo
+                    .find_commit(id)
+                    .map_err(|e| AppError::new(ErrorCode::RepoRead, e.to_string()))?;
+                let read = |e: gix::Error| AppError::new(ErrorCode::RepoRead, e.to_string());
+                let summary = commit.message().map_err(read)?.summary().to_string();
+                let author = commit.author().map_err(read)?;
+                Ok(WindowRow {
+                    id,
+                    row,
+                    summary,
+                    author_name: author.name.to_string(),
+                    author_time: author.time().map(|t| t.seconds).unwrap_or(0),
+                    refs: self.refs_by_commit.get(&id).cloned().unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn repo_with_branch() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let ok = Command::new("git")
+                .current_dir(dir.path())
+                .args([
+                    "-c",
+                    "user.name=Ana",
+                    "-c",
+                    "user.email=a@e",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "base"]);
+        run(&["checkout", "-q", "-b", "feature"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "na feature"]);
+        run(&["checkout", "-q", "main"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "na main"]);
+        run(&["tag", "v1"]);
+        dir
+    }
+
+    #[test]
+    fn window_has_metadata_refs_and_matching_layout() {
+        let dir = repo_with_branch();
+        let s = RepoSession::open(dir.path(), |_| {}).unwrap();
+        assert_eq!(s.len(), 3);
+        let rows = s.window(0, 10).unwrap();
+        assert_eq!(rows.len(), 3);
+
+        let main = rows.iter().find(|r| r.summary == "na main").unwrap();
+        assert!(main.refs.contains(&"main".to_owned()));
+        assert!(main.refs.contains(&"v1".to_owned()));
+        assert!(main.refs.contains(&"HEAD".to_owned()));
+        assert_eq!(main.author_name, "Ana");
+        assert!(main.author_time > 0);
+        assert_eq!(Some(main.id), s.head());
+
+        let base = rows.last().unwrap();
+        assert_eq!(base.summary, "base");
+        assert_eq!(
+            base.row
+                .segments
+                .iter()
+                .filter(|seg| matches!(seg, arauto_graph::Segment::In { .. }))
+                .count(),
+            2
+        );
+        assert_eq!(s.max_width(), 2);
+
+        assert_eq!(
+            s.window(1, 1).unwrap()[0],
+            rows[1],
+            "janela isolada igual à completa"
+        );
+        assert!(s.window(3, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn opening_a_non_repository_fails_with_repo_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = RepoSession::open(dir.path(), |_| {}).err().unwrap();
+        assert_eq!(err.code, ErrorCode::RepoRead);
+    }
+}

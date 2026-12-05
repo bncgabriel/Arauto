@@ -1,0 +1,173 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  afterNextRender,
+  afterRenderEffect,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
+
+import { decodeWindow, type GraphRow } from '../../core/graph/graph-wire';
+import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
+import { IpcService } from '../../core/ipc/ipc.service';
+import { drawGraph, GRAPH_METRICS } from './graph-painter';
+
+/** Linhas pedidas ao núcleo por vez. */
+const PAGE = 200;
+/** Linhas extras acima e abaixo da área visível. */
+const OVERSCAN = 10;
+
+/**
+ * Grafo de commits com rolagem virtual: o canvas desenha só as linhas
+ * visíveis e o texto existe no DOM só para elas. As linhas chegam do núcleo em
+ * páginas de {@link PAGE}, pedidas conforme a rolagem.
+ */
+@Component({
+  selector: 'app-graph-view',
+  templateUrl: './graph-view.html',
+  styleUrl: './graph-view.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class GraphView {
+  private readonly ipc = inject(IpcService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly repo = input.required<RepoSummary>();
+
+  protected readonly rowHeight = GRAPH_METRICS.rowHeight;
+  private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
+  private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
+
+  private readonly scrollTop = signal(0);
+  protected readonly viewportHeight = signal(0);
+  private readonly pages = signal<ReadonlyMap<number, GraphRow[]>>(new Map());
+  private readonly loading = new Set<number>();
+
+  protected readonly graphWidth = computed(() =>
+    Math.min(GRAPH_METRICS.maxColumnWidth, GRAPH_METRICS.laneX(this.repo().max_width) + 4),
+  );
+  protected readonly totalHeight = computed(() => this.repo().total_commits * this.rowHeight);
+
+  /** Primeira e última linha (exclusiva) a desenhar. */
+  private readonly range = computed(() => {
+    const total = this.repo().total_commits;
+    const first = Math.max(0, Math.floor(this.scrollTop() / this.rowHeight) - OVERSCAN);
+    const visible = Math.ceil(this.viewportHeight() / this.rowHeight) + 2 * OVERSCAN;
+    return { first, last: Math.min(total, first + visible) };
+  });
+
+  /** Linhas visíveis já carregadas, com o índice absoluto. */
+  protected readonly visibleRows = computed(() => {
+    const { first, last } = this.range();
+    const pages = this.pages();
+    const out: { index: number; row: GraphRow }[] = [];
+    for (let i = first; i < last; i++) {
+      const row = pages.get(Math.floor(i / PAGE))?.[i % PAGE];
+      if (row) out.push({ index: i, row });
+    }
+    return out;
+  });
+
+  constructor() {
+    // Repositório trocado: descarta as páginas e volta ao topo.
+    effect(() => {
+      this.repo();
+      this.pages.set(new Map());
+      this.loading.clear();
+      this.scrollTop.set(0);
+    });
+    afterRenderEffect(() => {
+      this.repo();
+      this.scroller().nativeElement.scrollTop = 0;
+    });
+
+    // Pede as páginas que cobrem a área visível.
+    effect(() => {
+      const { first, last } = this.range();
+      if (last === 0) return;
+      for (let p = Math.floor(first / PAGE); p <= Math.floor((last - 1) / PAGE); p++) {
+        void this.loadPage(p);
+      }
+    });
+
+    // Redesenha quando muda o que está visível.
+    afterRenderEffect(() => {
+      const rows = this.visibleRows();
+      const canvas = this.canvas().nativeElement;
+      const width = this.graphWidth();
+      const height = this.viewportHeight();
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawGraph(ctx, rows, {
+        width,
+        height,
+        scrollTop: this.scrollTop(),
+        head: this.repo().head,
+        palette: lanePalette(canvas),
+      });
+    });
+
+    afterNextRender(() => {
+      const el = this.scroller().nativeElement;
+      const observer = new ResizeObserver(() => this.viewportHeight.set(el.clientHeight));
+      observer.observe(el);
+      this.viewportHeight.set(el.clientHeight);
+      this.destroyRef.onDestroy(() => observer.disconnect());
+    });
+  }
+
+  protected onScroll(event: Event): void {
+    this.scrollTop.set((event.target as HTMLElement).scrollTop);
+  }
+
+  protected formatDate(seconds: number): string {
+    return new Date(seconds * 1000).toLocaleDateString(undefined, {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  }
+
+  private async loadPage(page: number): Promise<void> {
+    if (this.pages().has(page) || this.loading.has(page)) return;
+    const repo = this.repo();
+    this.loading.add(page);
+    try {
+      const buffer = await this.ipc.call('graph_window', {
+        repo: repo.id,
+        start: page * PAGE,
+        count: PAGE,
+      });
+      if (this.repo() !== repo) return; // trocou de repositório no meio do caminho
+      const window = decodeWindow(buffer);
+      this.pages.update((m) => new Map(m).set(page, window.rows));
+    } finally {
+      this.loading.delete(page);
+    }
+  }
+}
+
+let cachedPalette: string[] | undefined;
+
+/** Cores das lanes, lidas dos tokens CSS `--lane-0` a `--lane-7`. */
+function lanePalette(el: Element): string[] {
+  if (cachedPalette) return cachedPalette;
+  const style = getComputedStyle(el);
+  cachedPalette = Array.from(
+    { length: 8 },
+    (_, i) => style.getPropertyValue(`--lane-${i}`).trim() || '#888',
+  );
+  return cachedPalette;
+}

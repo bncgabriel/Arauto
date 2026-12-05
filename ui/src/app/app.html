@@ -1,26 +1,50 @@
-<main class="shell">
-  <h1>Arauto <span class="muted">for Git</span></h1>
+<div class="shell">
+  <header class="toolbar">
+    <strong class="brand">Arauto</strong>
+    @if (inTauri) {
+      <form class="open" (submit)="open($event)">
+        <input
+          type="text"
+          aria-label="Caminho do repositório"
+          placeholder="Caminho do repositório, ex.: /home/voce/projetos/app"
+          [value]="path()"
+          (input)="path.set($any($event.target).value)"
+        />
+        <button type="submit" [disabled]="opening() || !path().trim()">
+          {{ opening() ? 'Abrindo…' : 'Abrir' }}
+        </button>
+      </form>
+    }
+    @if (repo(); as r) {
+      <span class="muted">{{ r.name }} · {{ r.total_commits }} commits</span>
+    }
+  </header>
 
   @if (!inTauri) {
     <p class="notice">
       Interface rodando fora do Tauri: os comandos do núcleo não estão disponíveis.
     </p>
-  } @else if (info.isLoading()) {
-    <p class="muted">Carregando…</p>
-  } @else if (info.value(); as info) {
-    @if (info.git_error; as err) {
-      <section class="notice notice--danger" role="alert">
-        <strong>{{ err.message }}</strong>
-        @if (err.action) {
-          <p>{{ err.action }}</p>
-        }
-      </section>
-    } @else {
-      <p class="muted">Versão {{ info.version }} · git {{ info.git_version }}</p>
-    }
-  } @else if (info.error()) {
-    <p class="notice notice--danger" role="alert">
-      Falha ao falar com o núcleo: {{ info.error() }}
-    </p>
+  } @else if (info.value()?.git_error; as err) {
+    <section class="notice notice--danger" role="alert">
+      <strong>{{ err.message }}</strong>
+      @if (err.action) {
+        <p>{{ err.action }}</p>
+      }
+    </section>
   }
-</main>
+
+  @if (openError(); as err) {
+    <p class="notice notice--danger" role="alert">{{ err }}</p>
+  }
+  @if (opening() && progress(); as p) {
+    <p class="muted status" aria-live="polite">{{ p }}</p>
+  }
+
+  <main class="content">
+    @if (repo(); as r) {
+      <app-graph-view [repo]="r" />
+    } @else if (inTauri && !opening()) {
+      <p class="muted empty">Abra um repositório para ver o grafo de commits.</p>
+    }
+  </main>
+</div>

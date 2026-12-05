@@ -1,10 +1,11 @@
 import { Injectable } from '@angular/core';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri, type InvokeArgs } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
 import type { JobEvent } from './bindings/JobEvent';
+import type { RepoSummary } from './bindings/RepoSummary';
 
 /**
  * Comandos do núcleo Rust: nome → argumentos e retorno. Toda chamada passa por
@@ -12,6 +13,10 @@ import type { JobEvent } from './bindings/JobEvent';
  */
 interface Commands {
   app_info: { args: Record<string, never>; result: AppInfo };
+  repo_open: { args: { path: string }; result: RepoSummary };
+  repo_close: { args: { repo: number }; result: void };
+  /** Bytes no formato de `arauto_repo::wire`; decodificar com `decodeWindow`. */
+  graph_window: { args: { repo: number; start: number; count: number }; result: ArrayBuffer };
 }
 
 /** Eventos emitidos pelo núcleo Rust: nome → carga. */
@@ -32,7 +37,7 @@ export class IpcService {
 
   async call<C extends keyof Commands>(
     command: C,
-    args?: Commands[C]['args'],
+    args?: Commands[C]['args'] & InvokeArgs,
   ): Promise<Commands[C]['result']> {
     try {
       return await invoke<Commands[C]['result']>(command, args);

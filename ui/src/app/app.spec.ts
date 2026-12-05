@@ -7,7 +7,7 @@ describe('App', () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('h1')?.textContent).toContain('Arauto');
+    expect(el.querySelector('.brand')?.textContent).toContain('Arauto');
     expect(el.textContent).toContain('fora do Tauri');
   });
 });

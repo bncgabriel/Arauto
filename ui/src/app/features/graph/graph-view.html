@@ -1,0 +1,28 @@
+<div class="scroller" #scroller (scroll)="onScroll($event)">
+  <div class="spacer" [style.height.px]="totalHeight()">
+    <canvas
+      #canvas
+      class="lanes"
+      [style.width.px]="graphWidth()"
+      [style.height.px]="viewportHeight()"
+    ></canvas>
+    @for (item of visibleRows(); track item.index) {
+      <div
+        class="row"
+        [style.top.px]="item.index * rowHeight"
+        [style.height.px]="rowHeight"
+        [style.padding-left.px]="graphWidth() + 8"
+      >
+        <span class="summary">
+          @for (ref of item.row.refs; track ref) {
+            <span class="ref">{{ ref }}</span>
+          }
+          {{ item.row.summary }}
+        </span>
+        <span class="author">{{ item.row.authorName }}</span>
+        <span class="date">{{ formatDate(item.row.authorTime) }}</span>
+        <span class="sha">{{ item.row.id.slice(0, 7) }}</span>
+      </div>
+    }
+  </div>
+</div>

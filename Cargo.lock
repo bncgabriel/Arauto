@@ -59,6 +59,7 @@ version = "0.1.0"
 dependencies = [
  "arauto-core",
  "arauto-git",
+ "arauto-repo",
  "serde",
  "serde_json",
  "tauri",
@@ -103,6 +104,17 @@ name = "arauto-graph"
 version = "0.1.0"
 dependencies = [
  "insta",
+]
+
+[[package]]
+name = "arauto-repo"
+version = "0.1.0"
+dependencies = [
+ "arauto-core",
+ "arauto-git",
+ "arauto-graph",
+ "gix",
+ "tempfile",
 ]
 
 [[package]]

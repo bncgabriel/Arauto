@@ -202,6 +202,9 @@ pub fn layout<'a, Id: Copy + Eq + 'a>(
 }
 
 pub mod encoding;
+mod window;
+
+pub use window::Checkpoints;
 
 #[cfg(test)]
 mod tests;
