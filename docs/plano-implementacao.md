@@ -108,6 +108,16 @@ Ordem de construção (do risco maior para o menor):
 6. **i18n** pt-BR e en (Angular i18n em runtime, ex. `@jsverse/transloco`, para trocar idioma sem rebuild); **acessibilidade**: navegação total por teclado e auditoria de contraste AA (axe no teste de UI).
 7. **Distribuição:** `release.yml` gera .deb, .rpm, AppImage, MSI, NSIS; `tauri-plugin-updater` com assinatura; assinatura de código no Windows (decidir certificado até a semana 30).
 8. Testes ponta a ponta com WebDriver do Tauri cobrindo os fluxos principais.
+9. **Remover arquivo do histórico** (ex.: `.env` commitado sem querer). Reescreve os commits sem o arquivo, como o `git filter-repo`, mas guiado e com restrições:
+   - **Segredo primeiro:** se o arquivo parece conter credenciais (`.env`, chaves, tokens), a primeira tela manda revogar e trocar o segredo. Reescrever o histórico não apaga cópias em clones, forks, caches do GitHub/GitLab e logs de CI; quem já baixou continua com o segredo.
+   - **Prévia antes de agir:** quantos commits e quais branches e tags mudam, e quais já foram enviados ao remoto (aparecem em `refs/remotes`). Já enviados exigem push forçado e afetam quem colaborou.
+   - **Pré-condições:** árvore de trabalho limpa, nenhuma operação em andamento e nenhum push na fila. Commits assinados perdem a assinatura e isso é avisado.
+   - **Confirmação digitada:** o usuário digita o caminho do arquivo para confirmar.
+   - **Reversível no local:** antes de reescrever, as refs originais são guardadas em `refs/arauto/backup/<data>`, e o app oferece "Desfazer reescrita" enquanto o backup existir.
+   - **Limpeza separada:** apagar de vez os objetos antigos (`reflog expire` + `gc --prune=now`) é um passo à parte e explícito, porque elimina o backup.
+   - **Push nunca automático:** depois de reescrever, o app mostra quais branches precisam de push e usa `--force-with-lease`, uma por vez, com o aviso de que branches protegidas no servidor recusam e de que colaboradores precisam refazer o clone ou rebase.
+   - **Atalho para o caso simples:** se o arquivo ainda não foi enviado, sugerir parar de rastrear (`git rm --cached`) e adicionar ao `.gitignore`, sem reescrever nada.
+   - **Implementação:** `git fast-export` → filtro no Rust que remove o caminho → `git fast-import`, sem depender do `git filter-repo` instalado. Testado com SHA-1 e SHA-256, renomeações, merges e tags anotadas.
 
 **Pronto quando:** todas as metas não funcionais da tabela do documento verificadas e registradas em `docs/metas.md`; atualização automática testada de uma versão para a seguinte nos dois SOs → **v1 na semana 34**.
 
