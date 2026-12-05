@@ -82,7 +82,7 @@ impl GitCli {
     /// Comando de leitura: não pega locks opcionais.
     pub async fn read(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
-        read_only_env(&self.program, cwd, &mut cmd).await;
+        read_only_env(&self.program, cwd, &mut cmd).await?;
         run_collect(cmd, args).await
     }
 
@@ -104,7 +104,7 @@ impl GitCli {
             cmd.env(k, v);
         }
         if opts.read_only {
-            read_only_env(&self.program, cwd, &mut cmd).await;
+            read_only_env(&self.program, cwd, &mut cmd).await?;
         }
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         if opts.stdin.is_some() {
@@ -175,10 +175,13 @@ impl GitCli {
 /// fsmonitor, verificação de assinatura e filtros clean/smudge/process.
 /// `GIT_CONFIG_*` tem prioridade sobre a configuração do repositório.
 ///
-/// Os filtros têm nomes livres, então são listados na configuração local do
-/// repositório (ler a configuração não executa nada) e neutralizados um a um.
-/// Filtros da configuração global do usuário (como o do Git LFS) continuam.
-async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) {
+/// Os filtros têm nomes livres, então são listados em todos os escopos (ler a
+/// configuração não executa nada) e neutralizados um a um, exceto os que vêm
+/// da configuração do sistema ou global do usuário (como o do Git LFS). Assim
+/// `config.worktree`, includes e qualquer outro escopo do repositório também
+/// são cobertos. Se a listagem falhar, a leitura falha em vez de rodar sem
+/// proteção.
+async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) -> Result<(), AppError> {
     let mut overrides: Vec<(String, String)> = [
         ("core.fsmonitor", "false"),
         ("log.showSignature", "false"),
@@ -189,34 +192,55 @@ async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) {
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect();
-    let listed = base_command(program)
+    let out = base_command(program)
         .current_dir(cwd)
         .args([
             "config",
-            "--local",
             "--includes",
+            "--show-scope",
             "--name-only",
             "--get-regexp",
             r"^filter\..*\.(clean|smudge|process|required)$",
         ])
         .output()
-        .await;
-    if let Ok(out) = listed {
-        for key in String::from_utf8_lossy(&out.stdout).lines() {
-            let value = if key.ends_with(".required") {
-                "false"
-            } else {
-                ""
-            };
-            overrides.push((key.to_owned(), value.to_owned()));
-        }
+        .await
+        .map_err(AppError::from)?;
+    // 1 = nenhuma chave encontrada.
+    if !out.status.success() && out.status.code() != Some(1) {
+        return Err(AppError::new(
+            ErrorCode::GitFailed,
+            format!(
+                "Não foi possível ler a configuração do repositório: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
+    overrides.extend(repo_filter_overrides(&String::from_utf8_lossy(&out.stdout)));
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_CONFIG_COUNT", overrides.len().to_string());
     for (i, (k, v)) in overrides.iter().enumerate() {
         cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
             .env(format!("GIT_CONFIG_VALUE_{i}"), v);
     }
+    Ok(())
+}
+
+/// De linhas `escopo\tchave`, as chaves de filtro que não vêm do sistema nem da
+/// configuração global, com o valor que as desliga.
+fn repo_filter_overrides(listing: &str) -> Vec<(String, String)> {
+    listing
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(scope, _)| !matches!(*scope, "system" | "global"))
+        .map(|(_, key)| {
+            let value = if key.ends_with(".required") {
+                "false"
+            } else {
+                ""
+            };
+            (key.to_owned(), value.to_owned())
+        })
+        .collect()
 }
 
 fn base_command(program: &Path) -> Command {
@@ -449,6 +473,75 @@ mod tests {
             .unwrap();
         assert!(out.status.success());
         assert!(marker.exists(), "o controle deveria ter executado o script");
+    }
+
+    /// Filtro escondido no escopo worktree (`config.worktree`) também é neutralizado.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_do_not_run_worktree_scoped_filters() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path().join("repo");
+        std::fs::create_dir(&p).unwrap();
+        git.write(&p, &["init", "-q"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "1\n").unwrap();
+        git.write(&p, &["add", "a.txt"]).await.unwrap();
+        let marker = dir.path().join("executou");
+        let script = dir.path().join("filtro.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(p.join(".gitattributes"), "* filter=escondido\n").unwrap();
+        git.write(&p, &["config", "extensions.worktreeConfig", "true"])
+            .await
+            .unwrap();
+        git.write(
+            &p,
+            &[
+                "config",
+                "--worktree",
+                "filter.escondido.clean",
+                script.to_str().unwrap(),
+            ],
+        )
+        .await
+        .unwrap();
+        std::fs::write(p.join("a.txt"), "2\n").unwrap();
+
+        crate::status::status(&git, &p).await.unwrap();
+        crate::diff::file_diff(&git, &p, "a.txt", false, false)
+            .await
+            .unwrap();
+        assert!(
+            !marker.exists(),
+            "o filtro do escopo worktree rodou numa leitura"
+        );
+
+        // Controle: o git sem a proteção executa o filtro.
+        std::process::Command::new("git")
+            .current_dir(&p)
+            .args(["diff"])
+            .output()
+            .unwrap();
+        assert!(marker.exists(), "o controle deveria ter executado o filtro");
+    }
+
+    #[test]
+    fn filter_overrides_skip_system_and_global() {
+        let got = repo_filter_overrides(
+            "global\tfilter.lfs.clean\nlocal\tfilter.a.clean\nworktree\tfilter.b.required\nsystem\tfilter.c.smudge\n",
+        );
+        assert_eq!(
+            got,
+            vec![
+                ("filter.a.clean".to_owned(), String::new()),
+                ("filter.b.required".to_owned(), "false".to_owned()),
+            ]
+        );
     }
 
     /// Nem o filtro clean configurado no repositório roda numa leitura.
