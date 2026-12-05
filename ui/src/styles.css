@@ -15,6 +15,9 @@
   --lane-5: #0a7d8c;
   --lane-6: #9a6700;
   --lane-7: #cf222e;
+  --selection: #ddf4ff;
+  --diff-add: #dafbe1;
+  --diff-del: #ffebe9;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -33,6 +36,9 @@
     --lane-5: #39c5cf;
     --lane-6: #d29922;
     --lane-7: #f85149;
+    --selection: #1f3a5c;
+    --diff-add: #12261e;
+    --diff-del: #2d1517;
   }
 }
 
@@ -45,4 +51,53 @@ body {
   font:
     14px/1.5 system-ui,
     sans-serif;
+}
+
+button {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--lane-0);
+  outline-offset: 1px;
+}
+
+button.primary {
+  border-color: var(--lane-0);
+  background: var(--lane-0);
+  color: #fff;
+}
+
+button.primary.danger,
+button.danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+
+button.small {
+  padding: 1px 6px;
+  font-size: 12px;
+}
+
+.danger-text {
+  color: var(--danger);
 }

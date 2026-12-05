@@ -16,6 +16,7 @@ import {
 import { decodeWindow, type GraphRow } from '../../core/graph/graph-wire';
 import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
 import { IpcService } from '../../core/ipc/ipc.service';
+import { RepoStore } from '../../core/repo/repo.store';
 import { drawGraph, GRAPH_METRICS } from './graph-painter';
 
 /** Linhas pedidas ao núcleo por vez. */
@@ -37,6 +38,7 @@ const OVERSCAN = 10;
 export class GraphView {
   private readonly ipc = inject(IpcService);
   private readonly destroyRef = inject(DestroyRef);
+  protected readonly store = inject(RepoStore);
 
   readonly repo = input.required<RepoSummary>();
 
@@ -48,6 +50,7 @@ export class GraphView {
   protected readonly viewportHeight = signal(0);
   private readonly pages = signal<ReadonlyMap<number, GraphRow[]>>(new Map());
   private readonly loading = new Set<number>();
+  private resetScroll = false;
 
   protected readonly graphWidth = computed(() =>
     Math.min(GRAPH_METRICS.maxColumnWidth, GRAPH_METRICS.laneX(this.repo().max_width) + 4),
@@ -75,16 +78,34 @@ export class GraphView {
   });
 
   constructor() {
-    // Repositório trocado: descarta as páginas e volta ao topo.
+    // Repositório trocado: volta ao topo. Mesmo repositório com grafo novo
+    // (commit, fetch…): só descarta as páginas e mantém a posição.
+    let lastRepoId: number | undefined;
     effect(() => {
-      this.repo();
+      const id = this.repo().id;
+      this.store.graphVersion();
       this.pages.set(new Map());
       this.loading.clear();
-      this.scrollTop.set(0);
+      if (id !== lastRepoId) {
+        lastRepoId = id;
+        this.scrollTop.set(0);
+        this.resetScroll = true;
+      }
     });
     afterRenderEffect(() => {
       this.repo();
-      this.scroller().nativeElement.scrollTop = 0;
+      if (this.resetScroll) {
+        this.resetScroll = false;
+        this.scroller().nativeElement.scrollTop = 0;
+      }
+    });
+    // Rola até a linha pedida (busca, clique numa branch), deixando-a no terço de cima.
+    afterRenderEffect(() => {
+      const target = this.store.jumpTo();
+      if (!target) return;
+      const el = this.scroller().nativeElement;
+      el.scrollTop = Math.max(0, target.index * this.rowHeight - el.clientHeight / 3);
+      this.scrollTop.set(el.scrollTop);
     });
 
     // Pede as páginas que cobrem a área visível.
@@ -130,6 +151,10 @@ export class GraphView {
 
   protected onScroll(event: Event): void {
     this.scrollTop.set((event.target as HTMLElement).scrollTop);
+  }
+
+  protected select(id: string): void {
+    this.store.selectedCommit.set(id);
   }
 
   protected formatDate(seconds: number): string {

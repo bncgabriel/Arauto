@@ -2,54 +2,219 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   resource,
   signal,
+  untracked,
 } from '@angular/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 
-import type { RepoSummary } from './core/ipc/bindings/RepoSummary';
-import { IpcError, IpcService } from './core/ipc/ipc.service';
+import type { PendingOp } from './core/ipc/bindings/PendingOp';
+import type { SearchHit } from './core/ipc/bindings/SearchHit';
+import { IpcService } from './core/ipc/ipc.service';
 import { JobsStore } from './core/jobs/jobs.store';
+import { RepoStore } from './core/repo/repo.store';
+import { DialogHost } from './core/ui/dialog-host/dialog-host';
+import { DialogService } from './core/ui/dialog.service';
+import { ChangesPanel } from './features/changes/changes-panel';
+import { CommitPanel } from './features/commit/commit-panel';
 import { GraphView } from './features/graph/graph-view';
+import { Sidebar } from './features/sidebar/sidebar';
+
+const PENDING_LABEL: Record<PendingOp, string> = {
+  merge: 'Merge em andamento',
+  rebase: 'Rebase em andamento',
+  cherry_pick: 'Cherry-pick em andamento',
+  revert: 'Revert em andamento',
+  bisect: 'Bisect em andamento',
+};
 
 @Component({
   selector: 'app-root',
-  imports: [GraphView],
+  imports: [GraphView, Sidebar, ChangesPanel, CommitPanel, DialogHost],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'shortcut($event)' },
 })
 export class App {
   private readonly ipc = inject(IpcService);
   private readonly jobs = inject(JobsStore);
+  private readonly dialogs = inject(DialogService);
+  protected readonly store = inject(RepoStore);
 
   protected readonly inTauri = this.ipc.available;
   protected readonly info = resource({
     loader: () => (this.inTauri ? this.ipc.call('app_info') : Promise.resolve(undefined)),
   });
 
-  protected readonly path = signal('');
-  protected readonly repo = signal<RepoSummary | undefined>(undefined);
-  protected readonly opening = signal(false);
-  protected readonly openError = signal<string | undefined>(undefined);
-  /** Mensagem de progresso da operação em andamento, se houver. */
-  protected readonly progress = computed(() => this.jobs.active().find((j) => j.message)?.message);
+  /** Aba do painel direito. */
+  protected readonly tab = signal<'changes' | 'commit'>('changes');
+  protected readonly query = signal('');
+  protected readonly hits = signal<SearchHit[] | undefined>(undefined);
 
-  protected async open(event: Event): Promise<void> {
-    event.preventDefault();
-    const path = this.path().trim();
-    if (!path || this.opening()) return;
-    this.opening.set(true);
-    this.openError.set(undefined);
-    try {
-      const previous = this.repo();
-      const opened = await this.ipc.call('repo_open', { path });
-      this.repo.set(opened);
-      if (previous) void this.ipc.call('repo_close', { repo: previous.id });
-    } catch (e) {
-      this.openError.set(e instanceof IpcError ? e.message : String(e));
-    } finally {
-      this.opening.set(false);
+  protected readonly progress = computed(() => {
+    const job = this.jobs.active()[0];
+    return job ? (job.message ?? job.label) : undefined;
+  });
+  protected readonly pending = computed(() => {
+    const op = this.store.status()?.working && this.store.status()?.pending;
+    return op ? PENDING_LABEL[op] : undefined;
+  });
+  protected readonly working = computed(() => this.store.status()?.working);
+
+  constructor() {
+    if (!this.inTauri) return;
+    void this.ipc.call('startup_repo').then((path) => {
+      if (path) void this.store.open(path);
+    });
+    // Ao selecionar um commit, mostra a aba de commit.
+    effect(() => {
+      if (this.store.selectedCommit()) untracked(() => this.tab.set('commit'));
+    });
+  }
+
+  protected repoId(): number {
+    const r = this.store.repo();
+    if (!r) throw new Error('nenhum repositório aberto');
+    return r.id;
+  }
+
+  protected async openRepo(): Promise<void> {
+    const path = await openDialog({ directory: true, title: 'Abrir repositório' });
+    if (typeof path === 'string') await this.store.open(path);
+  }
+
+  protected async initRepo(): Promise<void> {
+    const path = await openDialog({ directory: true, title: 'Pasta do novo repositório' });
+    if (typeof path === 'string') await this.store.init(path);
+  }
+
+  protected async cloneRepo(): Promise<void> {
+    const r = await this.dialogs.open({
+      title: 'Clonar repositório',
+      fields: [
+        { label: 'URL', placeholder: 'https://github.com/usuario/projeto.git' },
+        {
+          label: 'Pasta de destino (caminho completo)',
+          placeholder: '/home/voce/projetos/projeto',
+        },
+      ],
+      confirmText: 'Clonar',
+    });
+    const [url, dest] = (r?.values ?? []).map((v) => v.trim());
+    if (url && dest) await this.store.clone(url, dest);
+  }
+
+  protected fetch(): void {
+    void this.store.run(() => this.ipc.call('fetch', { repo: this.repoId() }));
+  }
+
+  protected pull(): void {
+    void this.store.run(() => this.ipc.call('pull', { repo: this.repoId() }));
+  }
+
+  protected async push(): Promise<void> {
+    const w = this.working();
+    let force = false;
+    if (w && w.behind > 0 && w.ahead > 0) {
+      force = await this.dialogs.confirm(
+        'A branch divergiu do remoto',
+        `Há ${w.behind} commit(s) no remoto que não estão aqui. Normalmente o certo é fazer pull antes.\n` +
+          'Forçar o envio (--force-with-lease) substitui o remoto, mas recusa se alguém enviou algo que você ainda não viu.',
+        'Forçar envio',
+        true,
+      );
+      if (!force) return;
     }
+    await this.store.run(() =>
+      this.ipc.call('push', { repo: this.repoId(), forceWithLease: force }),
+    );
+  }
+
+  protected async stash(): Promise<void> {
+    const r = await this.dialogs.open({
+      title: 'Guardar alterações (stash)',
+      fields: [{ label: 'Descrição (opcional)' }],
+      checks: [{ label: 'Incluir arquivos não rastreados', value: true }],
+      confirmText: 'Guardar',
+    });
+    if (!r) return;
+    await this.store.run(() =>
+      this.ipc.call('stash_push', {
+        repo: this.repoId(),
+        message: r.values[0] ?? '',
+        includeUntracked: r.checks[0],
+      }),
+    );
+  }
+
+  protected async newBranch(): Promise<void> {
+    const name = await this.dialogs.prompt(
+      'Nova branch a partir do HEAD',
+      { label: 'Nome', placeholder: 'feature/minha-mudanca' },
+      'Criar e mudar',
+    );
+    if (name) {
+      await this.store.run(() =>
+        this.ipc.call('create_branch', { repo: this.repoId(), name, start: 'HEAD', switch: true }),
+      );
+    }
+  }
+
+  protected async resolvePending(abort: boolean): Promise<void> {
+    const op = this.store.status()?.pending;
+    if (!op) return;
+    if (
+      abort &&
+      !(await this.dialogs.confirm(
+        'Abortar?',
+        'O repositório volta ao estado de antes da operação.',
+        'Abortar',
+        true,
+      ))
+    ) {
+      return;
+    }
+    await this.store.run(() =>
+      this.ipc.call('resolve_pending', { repo: this.repoId(), op, abort }),
+    );
+  }
+
+  protected async search(event: Event): Promise<void> {
+    event.preventDefault();
+    const q = this.query().trim();
+    if (!q) {
+      this.hits.set(undefined);
+      return;
+    }
+    const found = await this.store.run(() =>
+      this.ipc.call('graph_search', { repo: this.repoId(), query: q }),
+    );
+    this.hits.set(found ?? []);
+  }
+
+  protected pick(hit: SearchHit): void {
+    this.store.jumpTo.set({ index: hit.index });
+    this.store.selectedCommit.set(hit.id);
+    this.hits.set(undefined);
+  }
+
+  protected shortcut(event: KeyboardEvent): void {
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.key.toLowerCase() === 'f' && this.store.repo()) {
+      event.preventDefault();
+      document.querySelector<HTMLInputElement>('#search')?.focus();
+    } else if (mod && event.key.toLowerCase() === 'o') {
+      event.preventDefault();
+      void this.openRepo();
+    } else if (event.key === 'Escape' && this.hits()) {
+      this.hits.set(undefined);
+    }
+  }
+
+  protected date(seconds: number | bigint): string {
+    return new Date(Number(seconds) * 1000).toLocaleDateString();
   }
 }

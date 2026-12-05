@@ -1,0 +1,66 @@
+@if (details.value(); as d) {
+  <section class="details">
+    <p class="message">{{ d.message }}</p>
+    <dl>
+      <dt>Autor</dt>
+      <dd>{{ d.author_name }} &lt;{{ d.author_email }}&gt; · {{ date(d.author_time) }}</dd>
+      @if (d.committer_email !== d.author_email || d.committer_time !== d.author_time) {
+        <dt>Commit</dt>
+        <dd>{{ d.committer_name }} · {{ date(d.committer_time) }}</dd>
+      }
+      <dt>SHA</dt>
+      <dd>
+        <code>{{ d.id }}</code>
+      </dd>
+      @if (d.parents.length) {
+        <dt>{{ d.parents.length > 1 ? 'Pais' : 'Pai' }}</dt>
+        <dd>
+          @for (p of d.parents; track p) {
+            <button type="button" class="link" (click)="store.reveal(p)">
+              {{ p.slice(0, 7) }}
+            </button>
+          }
+        </dd>
+      }
+    </dl>
+    <div class="actions">
+      <button type="button" class="small" (click)="createBranch()">Criar branch</button>
+      <button type="button" class="small" (click)="createTag()">Criar tag</button>
+      <button type="button" class="small" (click)="cherryPick()">Cherry-pick</button>
+      <button type="button" class="small" (click)="revert()">Reverter</button>
+      <button type="button" class="small" (click)="checkoutDetached()">Checkout</button>
+      <details class="reset">
+        <summary class="small">Reset…</summary>
+        <div class="reset-menu">
+          <button type="button" class="small" (click)="reset('soft')">Soft</button>
+          <button type="button" class="small" (click)="reset('mixed')">Mixed</button>
+          <button type="button" class="small danger-text" (click)="reset('hard')">Hard</button>
+        </div>
+      </details>
+    </div>
+  </section>
+} @else if (details.isLoading()) {
+  <p class="hint">Carregando…</p>
+}
+
+@if (files.value(); as list) {
+  <section class="files">
+    <h3>{{ list.length }} {{ list.length === 1 ? 'arquivo' : 'arquivos' }}</h3>
+    @for (f of list; track f.path) {
+      <button
+        type="button"
+        class="file"
+        [class.selected]="f.path === selectedFile()"
+        (click)="selectedFile.set(f.path)"
+      >
+        {{ f.old_path && f.old_path !== f.path ? f.old_path + ' → ' : '' }}{{ f.path }}
+      </button>
+    }
+  </section>
+}
+
+@if (fileDiff(); as fd) {
+  <section class="diff">
+    <app-diff-view [diff]="fd" mode="readonly" />
+  </section>
+}

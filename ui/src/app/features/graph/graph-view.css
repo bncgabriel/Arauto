@@ -34,8 +34,25 @@
   white-space: nowrap;
 }
 
+.row {
+  cursor: default;
+}
+
 .row:hover {
   background: var(--surface-raised);
+}
+
+.row.selected {
+  background: var(--selection);
+}
+
+.row.head .summary {
+  font-weight: 600;
+}
+
+.ref.current {
+  background: var(--lane-0);
+  color: #fff;
 }
 
 .summary {

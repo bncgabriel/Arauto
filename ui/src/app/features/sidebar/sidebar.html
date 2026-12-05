@@ -1,0 +1,88 @@
+<nav aria-label="Referências">
+  <details open>
+    <summary>Branches ({{ locals().length }})</summary>
+    @for (r of locals(); track r.full_name) {
+      <div class="item" [class.head]="r.is_head">
+        <button
+          type="button"
+          class="name"
+          (click)="reveal(r)"
+          (dblclick)="checkout(r)"
+          [title]="r.name + (r.upstream ? ' → ' + r.upstream : '')"
+        >
+          {{ r.is_head ? '● ' : '' }}{{ r.name }}
+        </button>
+        <span class="track" [class.gone]="r.upstream_gone">{{ track(r) }}</span>
+        <span class="row-actions">
+          @if (!r.is_head) {
+            <button type="button" class="small" (click)="checkout(r)">Checkout</button>
+            <button type="button" class="small" (click)="merge(r)">Merge</button>
+            <button type="button" class="small" (click)="rebase(r)">Rebase</button>
+          }
+          <button type="button" class="small" (click)="rename(r)">Renomear</button>
+          @if (!r.is_head) {
+            <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
+          }
+        </span>
+      </div>
+    }
+  </details>
+
+  <details>
+    <summary>Remotas ({{ remotes().length }})</summary>
+    @for (r of remotes(); track r.full_name) {
+      <div class="item">
+        <button
+          type="button"
+          class="name"
+          (click)="reveal(r)"
+          (dblclick)="checkout(r)"
+          [title]="r.name"
+        >
+          {{ r.name }}
+        </button>
+        <span class="row-actions">
+          <button type="button" class="small" (click)="checkout(r)">Checkout</button>
+          <button type="button" class="small" (click)="merge(r)">Merge</button>
+          <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
+        </span>
+      </div>
+    }
+  </details>
+
+  <details>
+    <summary>Tags ({{ tags().length }})</summary>
+    @for (r of tags(); track r.full_name) {
+      <div class="item">
+        <button type="button" class="name" (click)="reveal(r)" [title]="r.name">
+          {{ r.name }}
+        </button>
+        <span class="row-actions">
+          <button type="button" class="small" (click)="pushTag(r)">Enviar</button>
+          <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
+        </span>
+      </div>
+    }
+  </details>
+
+  <details [open]="stashes().length > 0">
+    <summary>Stashes ({{ stashes().length }})</summary>
+    @for (s of stashes(); track s.id) {
+      <div class="item">
+        <button
+          type="button"
+          class="name"
+          (click)="store.selectedCommit.set(s.id)"
+          [title]="s.message"
+        >
+          {{ s.message }}
+        </button>
+        <span class="row-actions">
+          <button type="button" class="small" (click)="stash(s, 'apply')">Aplicar</button>
+          <button type="button" class="small" (click)="stash(s, 'pop')">Pop</button>
+          <button type="button" class="small danger-text" (click)="stash(s, 'drop')">Apagar</button>
+        </span>
+      </div>
+    }
+  </details>
+</nav>

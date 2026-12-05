@@ -1,0 +1,71 @@
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.note {
+  padding: 12px;
+  color: var(--text-muted);
+}
+
+.hunk {
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.hunk header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--surface-raised);
+}
+
+.hunk-header {
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, monospace;
+}
+
+td {
+  padding: 0 6px;
+  vertical-align: top;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.no {
+  width: 1%;
+  color: var(--text-muted);
+  text-align: right;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sign {
+  width: 1%;
+  user-select: none;
+}
+
+tr.add {
+  background: var(--diff-add);
+}
+
+tr.del {
+  background: var(--diff-del);
+}
+
+tr.no_newline .text {
+  color: var(--text-muted);
+  font-style: italic;
+}

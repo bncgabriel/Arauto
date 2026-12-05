@@ -1,0 +1,82 @@
+:host {
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  font-size: 13px;
+}
+
+details {
+  padding: 4px 8px;
+}
+
+summary {
+  padding: 4px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.item:hover,
+.item:focus-within {
+  background: var(--surface-raised);
+}
+
+.item.head .name {
+  font-weight: 600;
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 4px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.track {
+  padding-right: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.track.gone {
+  color: var(--danger);
+}
+
+.row-actions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 3;
+  display: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+}
+
+.item:focus-within .row-actions {
+  display: flex;
+}

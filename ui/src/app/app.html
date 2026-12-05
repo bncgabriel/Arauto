@@ -2,49 +2,168 @@
   <header class="toolbar">
     <strong class="brand">Arauto</strong>
     @if (inTauri) {
-      <form class="open" (submit)="open($event)">
-        <input
-          type="text"
-          aria-label="Caminho do repositório"
-          placeholder="Caminho do repositório, ex.: /home/voce/projetos/app"
-          [value]="path()"
-          (input)="path.set($any($event.target).value)"
-        />
-        <button type="submit" [disabled]="opening() || !path().trim()">
-          {{ opening() ? 'Abrindo…' : 'Abrir' }}
-        </button>
-      </form>
+      <button type="button" (click)="openRepo()" title="Ctrl+O">Abrir</button>
+      <button type="button" (click)="cloneRepo()">Clonar</button>
+      <button type="button" (click)="initRepo()">Novo</button>
     }
-    @if (repo(); as r) {
-      <span class="muted">{{ r.name }} · {{ r.total_commits }} commits</span>
+    @if (store.repo(); as r) {
+      <span class="sep"></span>
+      <span class="repo-name" [title]="r.path">{{ r.name }}</span>
+      @if (store.currentBranch(); as b) {
+        <span class="branch">⎇ {{ b }}</span>
+      } @else if (store.detached()) {
+        <span class="branch warn">HEAD destacado</span>
+      }
+      <span class="sep"></span>
+      <button type="button" (click)="fetch()">Fetch</button>
+      <button type="button" (click)="pull()">
+        Pull
+        @if (working()?.behind) {
+          <span class="count">↓{{ working()?.behind }}</span>
+        }
+      </button>
+      <button type="button" (click)="push()">
+        Push
+        @if (working()?.ahead) {
+          <span class="count">↑{{ working()?.ahead }}</span>
+        }
+      </button>
+      <button type="button" (click)="stash()" [disabled]="!store.changeCount()">Stash</button>
+      <button type="button" (click)="newBranch()">Nova branch</button>
+      <form class="search" (submit)="search($event)">
+        <input
+          id="search"
+          type="search"
+          placeholder="Buscar commits (Ctrl+F)"
+          aria-label="Buscar commits"
+          [value]="query()"
+          (input)="query.set($any($event.target).value)"
+        />
+        @if (hits(); as list) {
+          <div class="hits" role="listbox">
+            @for (h of list; track h.id) {
+              <button type="button" role="option" aria-selected="false" (click)="pick(h)">
+                <code>{{ h.id.slice(0, 7) }}</code>
+                <span class="hit-summary">{{ h.summary }}</span>
+                <span class="muted">{{ h.author_name }} · {{ date(h.author_time) }}</span>
+              </button>
+            } @empty {
+              <p class="muted">Nada encontrado.</p>
+            }
+          </div>
+        }
+      </form>
     }
   </header>
 
-  @if (!inTauri) {
-    <p class="notice">
-      Interface rodando fora do Tauri: os comandos do núcleo não estão disponíveis.
-    </p>
-  } @else if (info.value()?.git_error; as err) {
-    <section class="notice notice--danger" role="alert">
+  @if (info.value()?.git_error; as err) {
+    <section class="banner danger" role="alert">
       <strong>{{ err.message }}</strong>
       @if (err.action) {
-        <p>{{ err.action }}</p>
+        <span>{{ err.action }}</span>
       }
     </section>
   }
-
-  @if (openError(); as err) {
-    <p class="notice notice--danger" role="alert">{{ err }}</p>
+  @if (pending(); as label) {
+    <section class="banner warn" role="status">
+      <strong>{{ label }}</strong>
+      <span>Resolva os conflitos, marque os arquivos como resolvidos e continue.</span>
+      <button type="button" class="primary" (click)="resolvePending(false)">Continuar</button>
+      <button type="button" class="danger" (click)="resolvePending(true)">Abortar</button>
+    </section>
+  } @else if (store.detached()) {
+    <section class="banner warn" role="status">
+      <strong>HEAD destacado</strong>
+      <span>Commits feitos aqui ficam fora de qualquer branch.</span>
+      <button type="button" (click)="newBranch()">Criar branch aqui</button>
+    </section>
   }
-  @if (opening() && progress(); as p) {
-    <p class="muted status" aria-live="polite">{{ p }}</p>
+
+  @if (store.repo(); as r) {
+    <main class="workspace">
+      <app-sidebar />
+      <section class="center">
+        <app-graph-view [repo]="r" />
+      </section>
+      <aside class="right">
+        <div class="tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            [class.active]="tab() === 'changes'"
+            (click)="tab.set('changes')"
+          >
+            Alterações
+            @if (store.changeCount()) {
+              <span class="count">{{ store.changeCount() }}</span>
+            }
+          </button>
+          <button
+            type="button"
+            role="tab"
+            [class.active]="tab() === 'commit'"
+            [disabled]="!store.selectedCommit()"
+            (click)="tab.set('commit')"
+          >
+            Commit
+          </button>
+        </div>
+        <div class="tab-body">
+          @if (tab() === 'changes') {
+            <app-changes-panel />
+          } @else {
+            <app-commit-panel />
+          }
+        </div>
+      </aside>
+    </main>
+  } @else {
+    <main class="home">
+      @if (!inTauri) {
+        <p class="muted">
+          Interface rodando fora do Tauri: os comandos do núcleo não estão disponíveis.
+        </p>
+      } @else {
+        <h1>Arauto <span class="muted">for Git</span></h1>
+        <div class="home-actions">
+          <button type="button" class="primary" (click)="openRepo()">Abrir repositório</button>
+          <button type="button" (click)="cloneRepo()">Clonar</button>
+          <button type="button" (click)="initRepo()">Criar novo</button>
+        </div>
+        @if (store.recent().length) {
+          <h2>Recentes</h2>
+          <ul class="recent">
+            @for (p of store.recent(); track p) {
+              <li>
+                <button type="button" class="link" (click)="store.open(p)">{{ p }}</button>
+                <button
+                  type="button"
+                  class="small"
+                  (click)="store.forget(p)"
+                  aria-label="Remover da lista"
+                >
+                  ×
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      }
+    </main>
   }
 
-  <main class="content">
-    @if (repo(); as r) {
-      <app-graph-view [repo]="r" />
-    } @else if (inTauri && !opening()) {
-      <p class="muted empty">Abra um repositório para ver o grafo de commits.</p>
+  <footer class="statusbar" aria-live="polite">
+    @if (store.error(); as e) {
+      <span class="error" role="alert">{{ e }}</span>
+      <button type="button" class="small" (click)="store.error.set(undefined)">Fechar</button>
+    } @else if (progress(); as p) {
+      <span>{{ p }}</span>
+    } @else if (store.busy()) {
+      <span>Trabalhando…</span>
+    } @else if (store.repo(); as r) {
+      <span class="muted">{{ r.total_commits }} commits · git {{ info.value()?.git_version }}</span>
     }
-  </main>
+  </footer>
 </div>
+
+<app-dialog-host />

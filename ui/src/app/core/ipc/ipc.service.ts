@@ -4,24 +4,80 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
+import type { CommitDetails } from './bindings/CommitDetails';
+import type { FileDiff } from './bindings/FileDiff';
+import type { HunkAction } from './bindings/HunkAction';
 import type { JobEvent } from './bindings/JobEvent';
+import type { PendingOp } from './bindings/PendingOp';
+import type { RepoChanged } from './bindings/RepoChanged';
+import type { RepoStatus } from './bindings/RepoStatus';
 import type { RepoSummary } from './bindings/RepoSummary';
+import type { ResetMode } from './bindings/ResetMode';
+import type { SearchHit } from './bindings/SearchHit';
+import type { StashAction } from './bindings/StashAction';
 
 /**
  * Comandos do núcleo Rust: nome → argumentos e retorno. Toda chamada passa por
  * aqui; nenhum componente usa `invoke` direto.
  */
+interface R {
+  repo: number;
+}
+type None = Record<string, never>;
+
 interface Commands {
-  app_info: { args: Record<string, never>; result: AppInfo };
+  app_info: { args: None; result: AppInfo };
+  startup_repo: { args: None; result: string | null };
   repo_open: { args: { path: string }; result: RepoSummary };
-  repo_close: { args: { repo: number }; result: void };
+  repo_close: { args: R; result: void };
+  repo_refresh: { args: R; result: RepoSummary };
+  repo_init: { args: { path: string }; result: RepoSummary };
+  repo_clone: { args: { url: string; dest: string }; result: RepoSummary };
   /** Bytes no formato de `arauto_repo::wire`; decodificar com `decodeWindow`. */
-  graph_window: { args: { repo: number; start: number; count: number }; result: ArrayBuffer };
+  graph_window: { args: R & { start: number; count: number }; result: ArrayBuffer };
+  graph_search: { args: R & { query: string }; result: SearchHit[] };
+  graph_index_of: { args: R & { id: string }; result: number | null };
+  repo_status: { args: R; result: RepoStatus };
+  file_diff: { args: R & { path: string; staged: boolean; untracked: boolean }; result: FileDiff };
+  commit_diff: { args: R & { commit: string }; result: FileDiff[] };
+  commit_details: { args: R & { commit: string }; result: CommitDetails };
+  last_commit_message: { args: R; result: string };
+  apply_hunk: {
+    args: R & { path: string; index: number; header: string; action: HunkAction };
+    result: void;
+  };
+  stage_paths: { args: R & { paths: string[] }; result: void };
+  unstage_paths: { args: R & { paths: string[] }; result: void };
+  discard_paths: { args: R & { tracked: string[]; untracked: string[] }; result: void };
+  ignore_pattern: { args: R & { pattern: string }; result: void };
+  commit: { args: R & { message: string; amend: boolean }; result: void };
+  checkout: { args: R & { branch: string }; result: void };
+  checkout_remote: { args: R & { branch: string }; result: void };
+  checkout_detached: { args: R & { rev: string }; result: void };
+  create_branch: { args: R & { name: string; start: string; switch: boolean }; result: void };
+  rename_branch: { args: R & { old: string; new: string }; result: void };
+  delete_branch: { args: R & { name: string; force: boolean }; result: void };
+  delete_remote_branch: { args: R & { name: string }; result: void };
+  merge: { args: R & { rev: string }; result: void };
+  rebase: { args: R & { onto: string }; result: void };
+  cherry_pick: { args: R & { rev: string }; result: void };
+  revert: { args: R & { rev: string }; result: void };
+  reset: { args: R & { rev: string; mode: ResetMode }; result: void };
+  resolve_pending: { args: R & { op: PendingOp; abort: boolean }; result: void };
+  stash_push: { args: R & { message: string; includeUntracked: boolean }; result: void };
+  stash_action: { args: R & { index: number; action: StashAction }; result: void };
+  create_tag: { args: R & { name: string; rev: string; message: string }; result: void };
+  delete_tag: { args: R & { name: string }; result: void };
+  push_tag: { args: R & { remote: string; name: string }; result: void };
+  fetch: { args: R; result: void };
+  pull: { args: R; result: void };
+  push: { args: R & { forceWithLease: boolean }; result: void };
 }
 
 /** Eventos emitidos pelo núcleo Rust: nome → carga. */
 interface Events {
   'job://event': JobEvent;
+  'repo://changed': RepoChanged;
 }
 
 export class IpcError extends Error {

@@ -1,0 +1,150 @@
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+
+import type { RepoStatus } from '../ipc/bindings/RepoStatus';
+import type { RepoSummary } from '../ipc/bindings/RepoSummary';
+import { IpcError, IpcService } from '../ipc/ipc.service';
+
+const RECENT_KEY = 'arauto.recentRepos';
+const MAX_RECENT = 10;
+
+/** Arquivo selecionado no painel de alterações. */
+export interface SelectedChange {
+  path: string;
+  staged: boolean;
+  untracked: boolean;
+}
+
+/**
+ * Estado do repositório aberto: resumo do grafo, status, seleção e ações.
+ * Toda ação passa por {@link run}, que guarda o erro para a barra de status.
+ */
+@Injectable({ providedIn: 'root' })
+export class RepoStore {
+  private readonly ipc = inject(IpcService);
+
+  readonly repo = signal<RepoSummary | undefined>(undefined);
+  readonly status = signal<RepoStatus | undefined>(undefined);
+  readonly selectedCommit = signal<string | undefined>(undefined);
+  readonly selectedChange = signal<SelectedChange | undefined>(undefined);
+  /** Linha do grafo para onde rolar (busca, clique numa branch). */
+  readonly jumpTo = signal<{ index: number } | undefined>(undefined);
+  /** Incrementado quando o grafo precisa ser recarregado sem trocar de repositório. */
+  readonly graphVersion = signal(0);
+
+  readonly busy = signal(false);
+  readonly error = signal<string | undefined>(undefined);
+  readonly recent = signal<string[]>(loadRecent());
+
+  readonly currentBranch = computed(() => this.status()?.working.branch);
+  readonly detached = computed(() => {
+    const st = this.status();
+    return !!st && !st.working.branch && !!st.working.head;
+  });
+  readonly changeCount = computed(() => this.status()?.working.files.length ?? 0);
+
+  constructor() {
+    if (!this.ipc.available) return;
+    const unlisten = this.ipc.on('repo://changed', (ev) => {
+      if (ev.repo !== this.repo()?.id) return;
+      void this.reloadStatus();
+      if (ev.refs) void this.reloadGraph();
+    });
+    inject(DestroyRef).onDestroy(() => void unlisten.then((fn) => fn()));
+  }
+
+  /** Executa uma ação, marca ocupado e guarda o erro (se houver). */
+  async run<T>(action: () => Promise<T>): Promise<T | undefined> {
+    this.busy.set(true);
+    this.error.set(undefined);
+    try {
+      return await action();
+    } catch (e) {
+      this.error.set(e instanceof IpcError ? e.message : String(e));
+      return undefined;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async open(path: string): Promise<void> {
+    await this.adopt(() => this.ipc.call('repo_open', { path }));
+  }
+
+  async init(path: string): Promise<void> {
+    await this.adopt(() => this.ipc.call('repo_init', { path }));
+  }
+
+  async clone(url: string, dest: string): Promise<void> {
+    await this.adopt(() => this.ipc.call('repo_clone', { url, dest }));
+  }
+
+  close(): void {
+    const r = this.repo();
+    if (r) void this.ipc.call('repo_close', { repo: r.id });
+    this.repo.set(undefined);
+    this.status.set(undefined);
+    this.selectedCommit.set(undefined);
+    this.selectedChange.set(undefined);
+  }
+
+  async reloadStatus(): Promise<void> {
+    const r = this.repo();
+    if (!r) return;
+    try {
+      this.status.set(await this.ipc.call('repo_status', { repo: r.id }));
+    } catch (e) {
+      this.error.set(e instanceof IpcError ? e.message : String(e));
+    }
+  }
+
+  async reloadGraph(): Promise<void> {
+    const r = this.repo();
+    if (!r) return;
+    const updated = await this.ipc.call('repo_refresh', { repo: r.id });
+    if (this.repo()?.id !== r.id) return;
+    this.repo.set(updated);
+    this.graphVersion.update((v) => v + 1);
+  }
+
+  /** Rola o grafo até o commit, se ele estiver no histórico carregado. */
+  async reveal(commit: string): Promise<void> {
+    const r = this.repo();
+    if (!r) return;
+    const index = await this.ipc.call('graph_index_of', { repo: r.id, id: commit });
+    if (index !== null) this.jumpTo.set({ index });
+    this.selectedCommit.set(commit);
+  }
+
+  private async adopt(open: () => Promise<RepoSummary>): Promise<void> {
+    const previous = this.repo();
+    const opened = await this.run(open);
+    if (!opened) return;
+    if (previous) void this.ipc.call('repo_close', { repo: previous.id });
+    this.repo.set(opened);
+    this.selectedCommit.set(undefined);
+    this.selectedChange.set(undefined);
+    this.remember(opened.path);
+    await this.reloadStatus();
+  }
+
+  private remember(path: string): void {
+    const list = [path, ...this.recent().filter((p) => p !== path)].slice(0, MAX_RECENT);
+    this.recent.set(list);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  }
+
+  forget(path: string): void {
+    const list = this.recent().filter((p) => p !== path);
+    this.recent.set(list);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  }
+}
+
+function loadRecent(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
+}

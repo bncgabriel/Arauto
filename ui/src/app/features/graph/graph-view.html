@@ -9,13 +9,21 @@
     @for (item of visibleRows(); track item.index) {
       <div
         class="row"
+        role="button"
+        tabindex="0"
+        [class.selected]="item.row.id === store.selectedCommit()"
+        [class.head]="item.row.id === repo().head"
+        (click)="select(item.row.id)"
+        (keydown.enter)="select(item.row.id)"
         [style.top.px]="item.index * rowHeight"
         [style.height.px]="rowHeight"
         [style.padding-left.px]="graphWidth() + 8"
       >
         <span class="summary">
           @for (ref of item.row.refs; track ref) {
-            <span class="ref">{{ ref }}</span>
+            <span class="ref" [class.current]="ref === store.currentBranch() || ref === 'HEAD'">{{
+              ref
+            }}</span>
           }
           {{ item.row.summary }}
         </span>

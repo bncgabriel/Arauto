@@ -1,0 +1,41 @@
+@let d = diff();
+@if (d.binary) {
+  <p class="note">Arquivo binário: o conteúdo não é exibido.</p>
+} @else if (d.too_large) {
+  <p class="note">Diff grande demais para exibir.</p>
+} @else if (d.hunks.length === 0) {
+  <p class="note">
+    Sem mudanças de conteúdo{{ d.old_path && d.old_path !== d.path ? ' (renomeado)' : '' }}.
+  </p>
+}
+@for (h of d.hunks; track h.header; let i = $index) {
+  <section class="hunk">
+    <header>
+      <code class="hunk-header">{{ h.header }}</code>
+      @if (mode() === 'unstaged') {
+        <button type="button" class="small" (click)="act(i, h.header, 'stage')">
+          Stage do trecho
+        </button>
+        <button type="button" class="small danger-text" (click)="act(i, h.header, 'discard')">
+          Descartar trecho
+        </button>
+      } @else if (mode() === 'staged') {
+        <button type="button" class="small" (click)="act(i, h.header, 'unstage')">
+          Unstage do trecho
+        </button>
+      }
+    </header>
+    <table>
+      <tbody>
+        @for (l of h.lines; track $index) {
+          <tr [class]="l.kind">
+            <td class="no">{{ l.old_no ?? '' }}</td>
+            <td class="no">{{ l.new_no ?? '' }}</td>
+            <td class="sign">{{ l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : '' }}</td>
+            <td class="text">{{ l.text }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </section>
+}

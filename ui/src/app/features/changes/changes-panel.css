@@ -1,0 +1,132 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+}
+
+section {
+  padding: 8px 12px;
+}
+
+section header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.hint {
+  margin: 4px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-transform: none;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.file:hover,
+.file.selected {
+  background: var(--surface-raised);
+}
+
+.file .name {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 4px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.row-actions {
+  display: none;
+  gap: 4px;
+}
+
+.file:hover .row-actions,
+.file.selected .row-actions,
+.file:focus-within .row-actions {
+  display: flex;
+}
+
+.kind {
+  display: inline-block;
+  width: 14px;
+  margin-right: 6px;
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+}
+
+.kind.added,
+.kind.untracked {
+  color: var(--lane-2);
+}
+
+.kind.deleted,
+.kind.conflict {
+  color: var(--danger);
+}
+
+.kind.modified,
+.kind.renamed {
+  color: var(--lane-3);
+}
+
+.commit-box {
+  padding: 8px 12px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.commit-box textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.commit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.diff {
+  padding: 8px 12px;
+}
+
+.diff-title {
+  margin-bottom: 8px;
+  color: var(--text);
+  text-transform: none;
+  font-size: 13px;
+  word-break: break-all;
+}

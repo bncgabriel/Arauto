@@ -1,0 +1,49 @@
+@if (dialogs.current(); as d) {
+  <div class="backdrop" (click)="cancel()" aria-hidden="true"></div>
+  <form
+    #form
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    [attr.aria-label]="d.title"
+    (submit)="submit($event)"
+    (keydown)="keydown($event)"
+  >
+    <h2>{{ d.title }}</h2>
+    @if (d.message) {
+      <p class="message">{{ d.message }}</p>
+    }
+    @for (f of d.fields; track $index) {
+      <label [for]="'dlg-field-' + $index">
+        <span>{{ f.label }}</span>
+        @if (f.multiline) {
+          <textarea
+            data-field
+            [id]="'dlg-field-' + $index"
+            rows="4"
+            [value]="f.value ?? ''"
+            [placeholder]="f.placeholder ?? ''"
+          ></textarea>
+        } @else {
+          <input
+            data-field
+            [id]="'dlg-field-' + $index"
+            type="text"
+            [value]="f.value ?? ''"
+            [placeholder]="f.placeholder ?? ''"
+          />
+        }
+      </label>
+    }
+    @for (c of d.checks ?? []; track $index) {
+      <label class="check">
+        <input data-check type="checkbox" [checked]="c.value" />
+        <span>{{ c.label }}</span>
+      </label>
+    }
+    <div class="actions">
+      <button type="button" (click)="cancel()">Cancelar</button>
+      <button type="submit" class="primary" [class.danger]="d.danger">{{ d.confirmText }}</button>
+    </div>
+  </form>
+}

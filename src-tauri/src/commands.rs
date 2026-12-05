@@ -30,6 +30,7 @@ fn internal(e: impl std::fmt::Display) -> AppError {
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app_info,
+        startup_repo,
         repo_open,
         repo_close,
         repo_refresh,
@@ -76,6 +77,17 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
 #[tauri::command]
 fn app_info(state: State<'_, AppState>) -> AppInfo {
     build_app_info(&state.git)
+}
+
+/// Repositório para abrir ao iniciar: primeiro argumento da linha de comando
+/// ou a variável `ARAUTO_OPEN`.
+#[tauri::command]
+fn startup_repo() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .find(|a| !a.starts_with('-'))
+        .or_else(|| std::env::var("ARAUTO_OPEN").ok())
+        .filter(|p| !p.trim().is_empty())
 }
 
 // --- Abrir, fechar, atualizar ---
