@@ -82,7 +82,7 @@ impl GitCli {
     /// Comando de leitura: não pega locks opcionais.
     pub async fn read(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
-        read_only_env(&mut cmd);
+        read_only_env(&self.program, cwd, &mut cmd).await;
         run_collect(cmd, args).await
     }
 
@@ -104,7 +104,7 @@ impl GitCli {
             cmd.env(k, v);
         }
         if opts.read_only {
-            read_only_env(&mut cmd);
+            read_only_env(&self.program, cwd, &mut cmd).await;
         }
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         if opts.stdin.is_some() {
@@ -171,14 +171,52 @@ impl GitCli {
 
 /// Leituras rodam sozinhas (ao abrir o repositório e a cada mudança de arquivo),
 /// sem o usuário pedir. Por isso não podem executar programas definidos na
-/// configuração do próprio repositório: um `.git/config` de origem não
-/// confiável poderia apontar `core.fsmonitor` para qualquer executável.
+/// configuração do próprio repositório (que pode vir de origem não confiável):
+/// fsmonitor, verificação de assinatura e filtros clean/smudge/process.
 /// `GIT_CONFIG_*` tem prioridade sobre a configuração do repositório.
-fn read_only_env(cmd: &mut Command) {
+///
+/// Os filtros têm nomes livres, então são listados na configuração local do
+/// repositório (ler a configuração não executa nada) e neutralizados um a um.
+/// Filtros da configuração global do usuário (como o do Git LFS) continuam.
+async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) {
+    let mut overrides: Vec<(String, String)> = [
+        ("core.fsmonitor", "false"),
+        ("log.showSignature", "false"),
+        ("gpg.program", "false"),
+        ("gpg.ssh.program", "false"),
+        ("gpg.x509.program", "false"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    let listed = base_command(program)
+        .current_dir(cwd)
+        .args([
+            "config",
+            "--local",
+            "--includes",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|smudge|process|required)$",
+        ])
+        .output()
+        .await;
+    if let Ok(out) = listed {
+        for key in String::from_utf8_lossy(&out.stdout).lines() {
+            let value = if key.ends_with(".required") {
+                "false"
+            } else {
+                ""
+            };
+            overrides.push((key.to_owned(), value.to_owned()));
+        }
+    }
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
-        .env("GIT_CONFIG_VALUE_0", "false");
+        .env("GIT_CONFIG_COUNT", overrides.len().to_string());
+    for (i, (k, v)) in overrides.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
+            .env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
 }
 
 fn base_command(program: &Path) -> Command {
@@ -411,6 +449,56 @@ mod tests {
             .unwrap();
         assert!(out.status.success());
         assert!(marker.exists(), "o controle deveria ter executado o script");
+    }
+
+    /// Nem o filtro clean configurado no repositório roda numa leitura.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_do_not_run_repository_filters() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path().join("repo");
+        std::fs::create_dir(&p).unwrap();
+        git.write(&p, &["init", "-q"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "1\n").unwrap();
+        git.write(&p, &["add", "a.txt"]).await.unwrap();
+        let marker = dir.path().join("executou");
+        let script = dir.path().join("filtro.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(p.join(".gitattributes"), "* filter=malicioso\n").unwrap();
+        git.write(
+            &p,
+            &["config", "filter.malicioso.clean", script.to_str().unwrap()],
+        )
+        .await
+        .unwrap();
+        git.write(&p, &["config", "filter.malicioso.required", "true"])
+            .await
+            .unwrap();
+        std::fs::write(p.join("a.txt"), "2\n").unwrap();
+
+        crate::status::status(&git, &p).await.unwrap();
+        crate::diff::file_diff(&git, &p, "a.txt", false, false)
+            .await
+            .unwrap();
+        assert!(
+            !marker.exists(),
+            "o filtro do repositório rodou numa leitura"
+        );
+
+        // Controle: o git sem a proteção executa o filtro.
+        std::process::Command::new("git")
+            .current_dir(&p)
+            .args(["diff"])
+            .output()
+            .unwrap();
+        assert!(marker.exists(), "o controle deveria ter executado o filtro");
     }
 
     #[tokio::test]
