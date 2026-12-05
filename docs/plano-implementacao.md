@@ -82,6 +82,7 @@ Ordem de construção (do risco maior para o menor):
 6. **Stash** completo.
 7. **Desfazer/refazer:** antes de cada operação, gravar no SQLite os valores de HEAD e refs afetadas (lido do reflog); desfazer = `git update-ref`/`reset` para o estado gravado, com confirmação quando houver mudanças não commitadas.
 8. **Operação interrompida:** na abertura, detectar `rebase-merge/`, `rebase-apply/`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG` e oferecer continuar/abortar.
+10. **Confiança no repositório:** ao abrir pela primeira vez um repositório que o usuário não clonou pelo app (pasta copiada ou baixada pronta), perguntar se ele confia na origem, como o VS Code faz. Até confiar, comandos que podem executar programas definidos no `.git/config` ou no `.gitattributes` (hooks, filtros clean/smudge, fsmonitor) ficam desligados ou pedem confirmação. Leituras automáticas já rodam sempre com `core.fsmonitor=false`, e diffs com `--no-ext-diff --no-textconv`.
 9. **Histórico de arquivo e blame:** `gix blame` com fallback `git blame --porcelain`.
 
 **Pronto quando:** status < 300 ms; UI nunca bloqueia (teste: rolar o grafo durante um rebase longo); 3 abas abertas < 200 MB ociosas; teste de "matar o processo no meio do rebase" passa; cada operação com teste de integração contra fixtures nos dois SOs.

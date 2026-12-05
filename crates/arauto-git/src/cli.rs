@@ -82,7 +82,7 @@ impl GitCli {
     /// Comando de leitura: não pega locks opcionais.
     pub async fn read(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
-        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        read_only_env(&mut cmd);
         run_collect(cmd, args).await
     }
 
@@ -104,7 +104,7 @@ impl GitCli {
             cmd.env(k, v);
         }
         if opts.read_only {
-            cmd.env("GIT_OPTIONAL_LOCKS", "0");
+            read_only_env(&mut cmd);
         }
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         if opts.stdin.is_some() {
@@ -167,6 +167,18 @@ impl GitCli {
         cmd.current_dir(cwd).args(args);
         cmd
     }
+}
+
+/// Leituras rodam sozinhas (ao abrir o repositório e a cada mudança de arquivo),
+/// sem o usuário pedir. Por isso não podem executar programas definidos na
+/// configuração do próprio repositório: um `.git/config` de origem não
+/// confiável poderia apontar `core.fsmonitor` para qualquer executável.
+/// `GIT_CONFIG_*` tem prioridade sobre a configuração do repositório.
+fn read_only_env(cmd: &mut Command) {
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
+        .env("GIT_CONFIG_VALUE_0", "false");
 }
 
 fn base_command(program: &Path) -> Command {
@@ -360,6 +372,45 @@ mod tests {
         .unwrap();
         let log = git.read(p, &["log", "--format=%s"]).await.unwrap();
         assert_eq!(log.stdout_str().trim(), "primeiro");
+    }
+
+    /// Uma leitura não pode executar o `core.fsmonitor` configurado no repositório.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_do_not_run_repository_fsmonitor() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path().join("repo");
+        std::fs::create_dir(&p).unwrap();
+        git.write(&p, &["init", "-q"]).await.unwrap();
+        let marker = dir.path().join("executou");
+        let script = dir.path().join("monitor.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git.write(&p, &["config", "core.fsmonitor", script.to_str().unwrap()])
+            .await
+            .unwrap();
+
+        git.read(&p, &["status", "--porcelain"]).await.unwrap();
+        crate::status::status(&git, &p).await.unwrap();
+        assert!(
+            !marker.exists(),
+            "o fsmonitor do repositório rodou numa leitura"
+        );
+
+        // Controle: sem a proteção, o git roda o script (o teste detecta o ataque).
+        let out = std::process::Command::new("git")
+            .current_dir(&p)
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(marker.exists(), "o controle deveria ter executado o script");
     }
 
     #[tokio::test]

@@ -211,7 +211,9 @@ impl FileDiff {
     }
 }
 
-const DIFF_FLAGS: &[&str] = &["--no-color", "--no-ext-diff", "-U3", "-M"];
+/// `--no-ext-diff` e `--no-textconv`: não executar programas definidos na
+/// configuração do repositório só para mostrar um diff.
+const DIFF_FLAGS: &[&str] = &["--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M"];
 
 fn diff_args<'a>(head: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
     let mut v = vec!["--literal-pathspecs", "-c", "core.quotePath=false"];
