@@ -1,3 +1,15 @@
+@if (avatars.choice() === undefined) {
+  <div class="photos-ask" role="region" aria-label="Fotos dos autores">
+    <span>
+      <strong>Mostrar fotos dos autores?</strong>
+      As fotos vêm do GitHub: o Arauto envia a ele o email de cada autor do histórico.
+    </span>
+    <button type="button" class="primary small" (click)="avatars.choose(true)">
+      Mostrar fotos
+    </button>
+    <button type="button" class="small" (click)="avatars.choose(false)">Agora não</button>
+  </div>
+}
 <div class="scroller" #scroller (scroll)="onScroll($event)">
   <div class="spacer" [style.height.px]="totalHeight()">
     <canvas

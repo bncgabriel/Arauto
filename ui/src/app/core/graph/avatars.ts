@@ -21,23 +21,33 @@ export function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
+export type AvatarChoice = 'on' | 'off' | undefined;
+
+function savedChoice(): AvatarChoice {
+  const v = localStorage.getItem(SETTING);
+  return v === 'on' || v === 'off' ? v : undefined;
+}
+
 /**
- * Fotos dos autores. Buscar a foto envia o email do autor ao GitHub, então dá
- * para desligar (fica salvo); desligado, aparecem as iniciais. Emails cuja
- * foto falhou ficam marcados para não tentar de novo.
+ * Fotos dos autores. Buscar a foto envia ao GitHub o email de cada autor do
+ * histórico, então só acontece depois que a pessoa aceita (a escolha fica
+ * salva); antes disso e se recusar, aparecem as iniciais. Emails cuja foto
+ * falhou ficam marcados para não tentar de novo.
  */
 @Injectable({ providedIn: 'root' })
 export class AvatarCache {
-  readonly enabled = signal(localStorage.getItem(SETTING) !== 'off');
+  /** `undefined`: ainda não perguntou. */
+  readonly choice = signal<AvatarChoice>(savedChoice());
   private readonly failed = signal<ReadonlySet<string>>(new Set());
 
-  setEnabled(on: boolean): void {
-    this.enabled.set(on);
-    localStorage.setItem(SETTING, on ? 'on' : 'off');
+  choose(on: boolean): void {
+    const v = on ? 'on' : 'off';
+    this.choice.set(v);
+    localStorage.setItem(SETTING, v);
   }
 
   url(email: string, size = 64): string | undefined {
-    if (!this.enabled()) return undefined;
+    if (this.choice() !== 'on') return undefined;
     const key = email.trim().toLowerCase();
     return this.failed().has(key) ? undefined : avatarUrl(key, size);
   }
