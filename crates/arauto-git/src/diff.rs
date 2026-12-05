@@ -214,7 +214,7 @@ impl FileDiff {
 const DIFF_FLAGS: &[&str] = &["--no-color", "--no-ext-diff", "-U3", "-M"];
 
 fn diff_args<'a>(head: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
-    let mut v = vec!["-c", "core.quotePath=false"];
+    let mut v = vec!["--literal-pathspecs", "-c", "core.quotePath=false"];
     v.extend_from_slice(head);
     v.extend_from_slice(DIFF_FLAGS);
     v.extend_from_slice(tail);

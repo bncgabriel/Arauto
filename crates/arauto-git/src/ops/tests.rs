@@ -315,3 +315,38 @@ async fn push_fetch_pull_against_local_remote() {
     assert_eq!(head_subject(&git, &p).await, "do outro");
     assert_eq!(remotes(&git, &p).await.unwrap(), ["origin"]);
 }
+
+/// Nomes de arquivo com sintaxe de pathspec só podem afetar o próprio arquivo.
+#[cfg(unix)]
+#[tokio::test]
+async fn paths_are_literal_not_globs() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+    std::fs::write(p.join("*"), "x\n").unwrap();
+    std::fs::write(p.join("outro.txt"), "y\n").unwrap();
+    std::fs::write(p.join("a.txt"), "2\n").unwrap();
+
+    stage(&git, &p, &["*".into()]).await.unwrap();
+    let st = status(&git, &p).await.unwrap();
+    let staged: Vec<_> = st
+        .files
+        .iter()
+        .filter(|f| f.staged.is_some())
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(staged, ["*"], "stage de `*` não pode pegar outros arquivos");
+    unstage(&git, &p, &["*".into()]).await.unwrap();
+
+    discard(&git, &p, &[], &["*".into()]).await.unwrap();
+    assert!(!p.join("*").exists());
+    assert!(
+        p.join("outro.txt").exists(),
+        "descartar `*` não pode apagar outros arquivos"
+    );
+    assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "2\n");
+
+    let d = crate::diff::file_diff(&git, &p, "outro.txt", false, true)
+        .await
+        .unwrap();
+    assert_eq!(d.path, "outro.txt");
+}

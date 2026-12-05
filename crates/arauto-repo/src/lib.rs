@@ -27,6 +27,33 @@ pub struct WindowRow {
     pub refs: Vec<String>,
 }
 
+/// Resultado de busca no histórico.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub index: usize,
+    pub id: String,
+    pub summary: String,
+    pub author_name: String,
+    pub author_time: i64,
+}
+
+/// Minúsculas e sem acentos (latinos), para comparar textos.
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect()
+}
+
 pub struct RepoSession {
     path: PathBuf,
     repo: gix::ThreadSafeRepository,
@@ -110,6 +137,53 @@ impl RepoSession {
     /// Maior largura (em lanes) do grafo inteiro.
     pub fn max_width(&self) -> usize {
         self.max_width
+    }
+
+    /// Posição de um commit no grafo.
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        let id = ObjectId::from_hex(id.as_bytes()).ok()?;
+        (0..self.history.len()).find(|&i| self.history.id(i) == id)
+    }
+
+    /// Busca do mais recente para o mais antigo: prefixo de SHA (4+ dígitos),
+    /// ou texto na mensagem e no autor, sem diferenciar maiúsculas e acentos.
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, AppError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sha = (query.len() >= 4 && query.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| query.to_ascii_lowercase());
+        let words: Vec<String> = fold(query).split_whitespace().map(str::to_owned).collect();
+        let repo = self.repo.to_thread_local();
+        let mut hits = Vec::new();
+        for i in 0..self.history.len() {
+            let id = self.history.id(i);
+            let hex = id.to_string();
+            let by_sha = sha.as_ref().is_some_and(|s| hex.starts_with(s.as_str()));
+            let commit = repo
+                .find_commit(id)
+                .map_err(|e| AppError::new(ErrorCode::RepoRead, e.to_string()))?;
+            let read = |e: gix::Error| AppError::new(ErrorCode::RepoRead, e.to_string());
+            let message = commit.message_raw().map_err(read)?.to_string();
+            let author = commit.author().map_err(read)?;
+            let author_name = author.name.to_string();
+            let haystack = fold(&format!("{message}\n{author_name}\n{}", author.email));
+            if by_sha || (!words.is_empty() && words.iter().all(|w| haystack.contains(w.as_str())))
+            {
+                hits.push(SearchHit {
+                    index: i,
+                    id: hex,
+                    summary: message.lines().next().unwrap_or("").to_owned(),
+                    author_name,
+                    author_time: author.time().map(|t| t.seconds).unwrap_or(0),
+                });
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(hits)
     }
 
     /// Linhas `start..start + count`, com os dados de cada commit.
@@ -209,6 +283,22 @@ mod tests {
             "janela isolada igual à completa"
         );
         assert!(s.window(3, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_by_text_author_and_sha() {
+        let dir = repo_with_branch();
+        let s = RepoSession::open(dir.path(), |_| {}).unwrap();
+        let hits = s.search("NA MAIN", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].summary, "na main");
+        assert_eq!(s.index_of(&hits[0].id), Some(hits[0].index));
+        assert_eq!(s.search("ana", 10).unwrap().len(), 3, "autor");
+        assert_eq!(s.search("ana", 2).unwrap().len(), 2, "limite");
+        let prefix = &hits[0].id[..6];
+        assert_eq!(s.search(prefix, 10).unwrap()[0].id, hits[0].id);
+        assert!(s.search("   ", 10).unwrap().is_empty());
+        assert_eq!(fold("Correção ÁGIL"), "correcao agil");
     }
 
     #[test]

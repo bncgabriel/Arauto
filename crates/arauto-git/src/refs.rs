@@ -222,3 +222,64 @@ mod tests {
         );
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct CommitDetails {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_time: i64,
+    pub committer_name: String,
+    pub committer_email: String,
+    pub committer_time: i64,
+    pub message: String,
+}
+
+pub async fn commit_details(
+    git: &GitCli,
+    repo: &Path,
+    rev: &str,
+) -> Result<CommitDetails, AppError> {
+    if !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::new(
+            arauto_core::ErrorCode::Internal,
+            "id de commit inválido",
+        ));
+    }
+    let out = git
+        .run(
+            repo,
+            &[
+                "show",
+                "-s",
+                "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B",
+                rev,
+            ],
+            RunOpts {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    let text = out.stdout_str();
+    let f: Vec<&str> = text.splitn(9, '\0').collect();
+    let [id, parents, an, ae, at, cn, ce, ct, message] = f[..] else {
+        return Err(AppError::new(
+            arauto_core::ErrorCode::GitFailed,
+            "saída inesperada do git show",
+        ));
+    };
+    Ok(CommitDetails {
+        id: id.to_owned(),
+        parents: parents.split_whitespace().map(str::to_owned).collect(),
+        author_name: an.to_owned(),
+        author_email: ae.to_owned(),
+        author_time: at.parse().unwrap_or(0),
+        committer_name: cn.to_owned(),
+        committer_email: ce.to_owned(),
+        committer_time: ct.parse().unwrap_or(0),
+        message: message.trim_end().to_owned(),
+    })
+}

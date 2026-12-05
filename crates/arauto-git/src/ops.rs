@@ -29,7 +29,10 @@ fn paths_args<'a>(head: &[&'a str], paths: &'a [String]) -> Result<Vec<&'a str>,
             "nenhum arquivo selecionado",
         ));
     }
-    let mut v = head.to_vec();
+    // Cada caminho casa só consigo mesmo: um arquivo chamado `*` ou `:/` não vira
+    // curinga nem pathspec mágico (descartar `*` não pode apagar tudo).
+    let mut v = vec!["--literal-pathspecs"];
+    v.extend_from_slice(head);
     v.push("--");
     v.extend(paths.iter().map(String::as_str));
     Ok(v)
