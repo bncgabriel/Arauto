@@ -16,6 +16,7 @@ import {
 import { decodeWindow, type GraphRow } from '../../core/graph/graph-wire';
 import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
 import { IpcService } from '../../core/ipc/ipc.service';
+import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
 import { drawGraph, GRAPH_METRICS } from './graph-painter';
 
@@ -39,6 +40,7 @@ export class GraphView {
   private readonly ipc = inject(IpcService);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly store = inject(RepoStore);
+  protected readonly drag = inject(BranchDrag);
 
   readonly repo = input.required<RepoSummary>();
 

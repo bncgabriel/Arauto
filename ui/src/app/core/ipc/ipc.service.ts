@@ -59,6 +59,10 @@ interface Commands {
   delete_branch: { args: R & { name: string; force: boolean }; result: void };
   delete_remote_branch: { args: R & { name: string }; result: void };
   merge: { args: R & { rev: string }; result: void };
+  merge_into: {
+    args: R & { target: string; source: string; noFf: boolean; push: boolean };
+    result: void;
+  };
   rebase: { args: R & { onto: string }; result: void };
   cherry_pick: { args: R & { rev: string }; result: void };
   revert: { args: R & { rev: string }; result: void };
