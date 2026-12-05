@@ -49,13 +49,17 @@ export class ChangesPanel {
   );
   protected readonly staged = computed(() => this.files().filter((f) => !f.conflicted && f.staged));
 
+  /** Id do repositório, sem depender da troca do resumo a cada atualização do grafo. */
+  private readonly openRepoId = computed(() => this.store.repo()?.id);
+
   protected readonly diff = resource({
     params: () => {
-      const repo = this.store.repo();
+      const repo = this.openRepoId();
       const sel = this.store.selectedChange();
-      // Recarrega quando o status muda (o diff pode ter mudado junto).
+      // Recarrega quando o status muda (o diff pode ter mudado junto); o
+      // status só é trocado quando muda de fato.
       this.store.status();
-      return repo && sel ? { repo: repo.id, ...sel } : undefined;
+      return repo !== undefined && sel ? { repo, ...sel } : undefined;
     },
     loader: ({ params }) => this.ipc.call('file_diff', params),
   });

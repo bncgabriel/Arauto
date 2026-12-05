@@ -16,7 +16,30 @@ pub const JOB_EVENT: &str = "job://event";
 /// Algo mudou no repositório (`RepoChanged`).
 pub const REPO_CHANGED: &str = "repo://changed";
 
+/// No Linux com driver da NVIDIA, o renderizador DMA-BUF do WebKitGTK faz a
+/// janela piscar e às vezes ficar em branco (problema conhecido do WebKitGTK,
+/// afeta qualquer app Tauri). Desliga só esse renderizador; o resto continua
+/// acelerado. Quem definir a variável por conta própria decide;
+/// `ARAUTO_WEBKIT_DMABUF=1` mantém o padrão do WebKit.
+#[cfg(target_os = "linux")]
+fn linux_webkit_workarounds() {
+    const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists();
+    if nvidia
+        && std::env::var_os(VAR).is_none()
+        && std::env::var_os("ARAUTO_WEBKIT_DMABUF").is_none()
+    {
+        // SAFETY: chamado no início de `run`, antes de criar qualquer thread
+        // (tracing, tokio e a janela vêm depois), então ninguém lê o ambiente
+        // ao mesmo tempo.
+        unsafe { std::env::set_var(VAR, "1") };
+    }
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    linux_webkit_workarounds();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("ARAUTO_LOG")
@@ -28,6 +51,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let git = tauri::async_runtime::block_on(GitCli::discover());
+            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
+                tracing::info!("renderizador DMA-BUF do WebKit desligado");
+            }
             match &git {
                 Ok(g) => tracing::info!(version = %g.version(), "git encontrado"),
                 Err(e) => tracing::warn!(error = %e, "problema com o git do sistema"),

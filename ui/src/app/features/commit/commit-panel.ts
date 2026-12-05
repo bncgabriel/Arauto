@@ -33,11 +33,16 @@ export class CommitPanel {
 
   protected readonly selectedFile = signal<string | undefined>(undefined);
 
-  private readonly params = computed(() => {
-    const repo = this.store.repo();
-    const commit = this.store.selectedCommit();
-    return repo && commit ? { repo: repo.id, commit } : undefined;
-  });
+  // Comparado por valor: o resumo do repositório é trocado a cada atualização
+  // do grafo, e isso não pode recarregar (e esvaziar) o painel do mesmo commit.
+  private readonly params = computed(
+    () => {
+      const repo = this.store.repo();
+      const commit = this.store.selectedCommit();
+      return repo && commit ? { repo: repo.id, commit } : undefined;
+    },
+    { equal: (a, b) => a?.repo === b?.repo && a?.commit === b?.commit },
+  );
 
   protected readonly details = resource({
     params: () => this.params(),
