@@ -50,6 +50,8 @@ export class GraphView {
   protected readonly viewportHeight = signal(0);
   private readonly pages = signal<ReadonlyMap<number, GraphRow[]>>(new Map());
   private readonly loading = new Set<number>();
+  /** Páginas já recarregadas desde o último grafo novo; as outras ficam na tela até chegar a versão nova. */
+  private fresh = new Set<number>();
   private resetScroll = false;
 
   protected readonly graphWidth = computed(() =>
@@ -84,10 +86,11 @@ export class GraphView {
     effect(() => {
       const id = this.repo().id;
       this.store.graphVersion();
-      this.pages.set(new Map());
+      this.fresh = new Set();
       this.loading.clear();
       if (id !== lastRepoId) {
         lastRepoId = id;
+        this.pages.set(new Map());
         this.scrollTop.set(0);
         this.resetScroll = true;
       }
@@ -166,8 +169,9 @@ export class GraphView {
   }
 
   private async loadPage(page: number): Promise<void> {
-    if (this.pages().has(page) || this.loading.has(page)) return;
+    if (this.fresh.has(page) || this.loading.has(page)) return;
     const repo = this.repo();
+    const fresh = this.fresh;
     this.loading.add(page);
     try {
       const buffer = await this.ipc.call('graph_window', {
@@ -175,8 +179,10 @@ export class GraphView {
         start: page * PAGE,
         count: PAGE,
       });
-      if (this.repo() !== repo) return; // trocou de repositório no meio do caminho
+      // Trocou de repositório ou chegou um grafo mais novo no meio do caminho.
+      if (this.repo() !== repo || this.fresh !== fresh) return;
       const window = decodeWindow(buffer);
+      fresh.add(page);
       this.pages.update((m) => new Map(m).set(page, window.rows));
     } finally {
       this.loading.delete(page);

@@ -4,10 +4,12 @@ import {
   computed,
   effect,
   inject,
+  linkedSignal,
   resource,
   signal,
 } from '@angular/core';
 
+import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import type { ChangeKind } from '../../core/ipc/bindings/ChangeKind';
 import type { FileChange } from '../../core/ipc/bindings/FileChange';
 import { IpcService } from '../../core/ipc/ipc.service';
@@ -56,6 +58,16 @@ export class ChangesPanel {
       return repo && sel ? { repo: repo.id, ...sel } : undefined;
     },
     loader: ({ params }) => this.ipc.call('file_diff', params),
+  });
+  /** Diff exibido: enquanto recarrega o mesmo arquivo, mantém o anterior em vez de sumir. */
+  protected readonly shownDiff = linkedSignal<FileDiff | undefined, FileDiff | undefined>({
+    source: () => (this.diff.hasValue() ? this.diff.value() : undefined),
+    computation: (value, previous) => {
+      if (value) return value;
+      const sel = this.store.selectedChange();
+      const prev = previous?.value;
+      return this.diff.isLoading() && prev && sel?.path === prev.path ? prev : undefined;
+    },
   });
 
   constructor() {

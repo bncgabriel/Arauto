@@ -15,7 +15,9 @@
         <span class="track" [class.gone]="r.upstream_gone">{{ track(r) }}</span>
         <span class="row-actions">
           @if (!r.is_head) {
-            <button type="button" class="small" (click)="checkout(r)">Checkout</button>
+            <button type="button" class="small" (click)="checkout(r)" title="git switch">
+              Trocar
+            </button>
             <button type="button" class="small" (click)="merge(r)">Merge</button>
             <button type="button" class="small" (click)="rebase(r)">Rebase</button>
           }
@@ -42,7 +44,9 @@
           {{ r.name }}
         </button>
         <span class="row-actions">
-          <button type="button" class="small" (click)="checkout(r)">Checkout</button>
+          <button type="button" class="small" (click)="checkout(r)" title="git switch">
+            Trocar
+          </button>
           <button type="button" class="small" (click)="merge(r)">Merge</button>
           <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
         </span>

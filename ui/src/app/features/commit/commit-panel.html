@@ -28,7 +28,9 @@
       <button type="button" class="small" (click)="createTag()">Criar tag</button>
       <button type="button" class="small" (click)="cherryPick()">Cherry-pick</button>
       <button type="button" class="small" (click)="revert()">Reverter</button>
-      <button type="button" class="small" (click)="checkoutDetached()">Checkout</button>
+      <button type="button" class="small" (click)="checkoutDetached()" title="git switch --detach">
+        Ir para este commit
+      </button>
       <details class="reset">
         <summary class="small">Reset…</summary>
         <div class="reset-menu">
