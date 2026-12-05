@@ -3,4 +3,4 @@
 /**
  * Categoria estável do erro. A interface decide a mensagem e a ação a partir dela.
  */
-export type ErrorCode = "git_not_found" | "git_too_old" | "git_failed" | "repo_read" | "cancelled" | "io" | "internal";
+export type ErrorCode = "git_not_found" | "git_too_old" | "git_failed" | "repo_read" | "cache" | "cancelled" | "io" | "internal";

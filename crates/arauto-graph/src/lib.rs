@@ -201,5 +201,7 @@ pub fn layout<'a, Id: Copy + Eq + 'a>(
         .collect()
 }
 
+pub mod encoding;
+
 #[cfg(test)]
 mod tests;

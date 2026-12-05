@@ -11,6 +11,8 @@ pub enum ErrorCode {
     GitFailed,
     /// Falha ao ler o repositório (gitoxide).
     RepoRead,
+    /// Falha no cache local (SQLite).
+    Cache,
     Cancelled,
     Io,
     Internal,
