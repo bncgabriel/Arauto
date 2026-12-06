@@ -28,6 +28,8 @@ import type { IssueState } from './bindings/IssueState';
 import type { NewIssue } from './bindings/NewIssue';
 import type { JobEvent } from './bindings/JobEvent';
 import type { PendingOp } from './bindings/PendingOp';
+import type { PlanCommit } from './bindings/PlanCommit';
+import type { RebaseStep } from './bindings/RebaseStep';
 import type { RepoChanged } from './bindings/RepoChanged';
 import type { RepoStatus } from './bindings/RepoStatus';
 import type { RepoSummary } from './bindings/RepoSummary';
@@ -80,6 +82,8 @@ interface Commands {
   commit: { args: R & { message: string; amend: boolean; sign: boolean | null }; result: void };
   commit_settings: { args: R; result: CommitSettings };
   conflict_file: { args: R & { path: string }; result: string };
+  rebase_plan: { args: R & { onto: string }; result: PlanCommit[] };
+  rebase_interactive: { args: R & { onto: string; steps: RebaseStep[] }; result: void };
   resolve_conflict: { args: R & { path: string; content: string }; result: void };
   checkout: { args: R & { branch: string }; result: void };
   checkout_remote: { args: R & { branch: string }; result: void };

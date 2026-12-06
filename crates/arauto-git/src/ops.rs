@@ -275,6 +275,174 @@ pub async fn rebase(git: &GitCli, repo: &Path, onto: &str) -> Result<(), AppErro
     git.write(repo, &["rebase", arg(onto)?]).await.map(drop)
 }
 
+/// O que fazer com um commit no rebase interativo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RebaseAction {
+    /// Aplica como está.
+    Pick,
+    /// Aplica com outra mensagem.
+    Reword,
+    /// Junta ao commit de cima, somando as mensagens.
+    Squash,
+    /// Junta ao commit de cima, ficando só a mensagem dele.
+    Fixup,
+    /// Para depois de aplicar, para editar arquivos.
+    Edit,
+    /// Descarta o commit.
+    Drop,
+}
+
+/// Commit que entra no rebase.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PlanCommit {
+    pub sha: String,
+    pub summary: String,
+    pub author: String,
+}
+
+/// Passo pedido pela tela, na ordem final.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct RebaseStep {
+    pub sha: String,
+    pub action: RebaseAction,
+    /// Mensagem nova, para `reword`.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Commits de `HEAD` que não estão em `onto`, do mais antigo ao mais novo
+/// (merges ficam de fora, como no rebase comum).
+pub async fn rebase_plan(
+    git: &GitCli,
+    repo: &Path,
+    onto: &str,
+) -> Result<Vec<PlanCommit>, AppError> {
+    let range = format!("{}..HEAD", arg(onto)?);
+    let out = git
+        .read(
+            repo,
+            &[
+                "log",
+                "--reverse",
+                "--no-merges",
+                "--format=%H%x1f%s%x1f%an",
+                &range,
+            ],
+        )
+        .await?
+        .stdout_str();
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split('\x1f');
+            Some(PlanCommit {
+                sha: parts.next()?.to_owned(),
+                summary: parts.next().unwrap_or_default().to_owned(),
+                author: parts.next().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect())
+}
+
+/// Rebase interativo sem editor: a lista de passos vem pronta da tela.
+/// Para em `edit` e em conflitos, como o git; aí a pessoa continua ou aborta.
+pub async fn rebase_interactive(
+    git: &GitCli,
+    repo: &Path,
+    onto: &str,
+    steps: &[RebaseStep],
+) -> Result<(), AppError> {
+    let invalid = |msg: &str| AppError::new(ErrorCode::GitFailed, msg.to_owned());
+    // Os passos têm que ser exatamente os commits do plano, cada um uma vez.
+    let plan = rebase_plan(git, repo, onto).await?;
+    let mut expected: Vec<&str> = plan.iter().map(|c| c.sha.as_str()).collect();
+    let mut got: Vec<&str> = steps.iter().map(|s| s.sha.as_str()).collect();
+    expected.sort_unstable();
+    got.sort_unstable();
+    if plan.is_empty() || expected != got {
+        return Err(invalid("A lista de commits mudou desde que a tela abriu")
+            .with_action("Abra o rebase interativo de novo"));
+    }
+    let first = steps.iter().find(|s| s.action != RebaseAction::Drop);
+    if first.is_some_and(|s| matches!(s.action, RebaseAction::Squash | RebaseAction::Fixup)) {
+        return Err(invalid(
+            "O primeiro commit não tem um commit acima para se juntar",
+        ));
+    }
+
+    let git_dir = crate::refs::git_dir(git, repo).await?;
+    let dir = git_dir.join("arauto-rebase");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(AppError::from)?;
+    // Caminhos vão para o shell entre aspas simples; com aspa no caminho, recusa.
+    let quoted = |p: &Path| -> Result<String, AppError> {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if s.contains('\'') {
+            return Err(invalid(
+                "O caminho do repositório tem aspas; use o rebase pelo terminal",
+            ));
+        }
+        Ok(format!("'{s}'"))
+    };
+
+    let mut todo = String::new();
+    for (i, step) in steps.iter().enumerate() {
+        let sha = arg(&step.sha)?;
+        if !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid("Commit inválido no plano"));
+        }
+        match step.action {
+            RebaseAction::Pick => todo.push_str(&format!("pick {sha}\n")),
+            RebaseAction::Squash => todo.push_str(&format!("squash {sha}\n")),
+            RebaseAction::Fixup => todo.push_str(&format!("fixup {sha}\n")),
+            RebaseAction::Edit => todo.push_str(&format!("edit {sha}\n")),
+            RebaseAction::Drop => todo.push_str(&format!("drop {sha}\n")),
+            RebaseAction::Reword => {
+                let msg = step
+                    .message
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                    .ok_or_else(|| invalid("Mensagem nova vazia"))?;
+                let file = dir.join(format!("msg-{i}"));
+                std::fs::write(&file, format!("{msg}\n")).map_err(AppError::from)?;
+                todo.push_str(&format!("pick {sha}\n"));
+                todo.push_str(&format!(
+                    "exec git commit --amend --allow-empty -F {}\n",
+                    quoted(&file)?
+                ));
+            }
+        }
+    }
+    let todo_file = dir.join("todo");
+    std::fs::write(&todo_file, todo).map_err(AppError::from)?;
+    let sequence_editor = format!("cp {}", quoted(&todo_file)?);
+
+    let result = git
+        .run(
+            repo,
+            &["rebase", "-i", "--no-autosquash", arg(onto)?],
+            RunOpts {
+                env: &[
+                    ("GIT_SEQUENCE_EDITOR", sequence_editor.as_str()),
+                    ("GIT_EDITOR", "true"),
+                ],
+                ..Default::default()
+            },
+        )
+        .await;
+    // Em pausa (edit, conflito) o git ainda pode precisar das mensagens.
+    if crate::refs::pending_op(&git_dir).is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    result.map(drop)
+}
+
 pub async fn cherry_pick(git: &GitCli, repo: &Path, rev: &str) -> Result<(), AppError> {
     git.write(repo, &["cherry-pick", arg(rev)?]).await.map(drop)
 }
@@ -325,33 +493,77 @@ pub async fn resolve_pending(
     git.write(repo, &[cmd, action]).await.map(drop)
 }
 
-/// Caminho de um arquivo da árvore de trabalho, sem sair do repositório
-/// (nada de absolutos, `..` ou links simbólicos para fora).
-fn worktree_path(repo: &Path, rel: &str) -> Result<std::path::PathBuf, AppError> {
+/// Arquivos em conflito agora, segundo o git.
+async fn conflicted_paths(git: &GitCli, repo: &Path) -> Result<Vec<String>, AppError> {
+    let out = git
+        .read(
+            repo,
+            &[
+                "diff",
+                "--name-only",
+                "--diff-filter=U",
+                "-z",
+                "--no-ext-diff",
+            ],
+        )
+        .await?;
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect())
+}
+
+/// Caminho real de um arquivo em conflito. Só aceita o que o git lista como
+/// conflito agora, nunca dentro de `.git`, sem links simbólicos e sem sair do
+/// repositório: a tela não pode ler nem gravar outro arquivo (um hook, por
+/// exemplo) por este caminho.
+async fn conflicted_file(
+    git: &GitCli,
+    repo: &Path,
+    rel: &str,
+) -> Result<std::path::PathBuf, AppError> {
     let invalid = || AppError::new(ErrorCode::Internal, format!("caminho inválido: {rel:?}"));
     let p = Path::new(rel);
     if rel.is_empty()
         || p.is_absolute()
-        || p.components()
-            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        || p.components().any(|c| match c {
+            std::path::Component::Normal(n) => n.eq_ignore_ascii_case(".git"),
+            _ => true,
+        })
     {
         return Err(invalid());
     }
+    if !conflicted_paths(git, repo).await?.iter().any(|c| c == rel) {
+        return Err(
+            AppError::new(ErrorCode::GitFailed, format!("{rel} não está em conflito"))
+                .with_action("Atualize a lista de alterações"),
+        );
+    }
     let root = repo.canonicalize().map_err(AppError::from)?;
     let full = root.join(p);
-    let real = full.canonicalize().map_err(AppError::from)?;
-    if !real.starts_with(&root) {
+    let meta = std::fs::symlink_metadata(&full).map_err(AppError::from)?;
+    if !meta.is_file() {
         return Err(invalid());
     }
-    Ok(full)
+    let real = full.canonicalize().map_err(AppError::from)?;
+    let git_dir = crate::refs::git_dir(git, repo)
+        .await?
+        .canonicalize()
+        .map_err(AppError::from)?;
+    if !real.starts_with(&root) || real.starts_with(&git_dir) {
+        return Err(invalid());
+    }
+    Ok(real)
 }
 
 /// Limite para abrir um arquivo no editor de conflitos.
 const CONFLICT_FILE_LIMIT: u64 = 4 * 1024 * 1024;
 
-/// Conteúdo atual (com os marcadores de conflito) de um arquivo da árvore.
-pub fn read_conflicted(repo: &Path, rel: &str) -> Result<String, AppError> {
-    let path = worktree_path(repo, rel)?;
+/// Conteúdo atual (com os marcadores de conflito) de um arquivo em conflito.
+pub async fn read_conflicted(git: &GitCli, repo: &Path, rel: &str) -> Result<String, AppError> {
+    let path = conflicted_file(git, repo, rel).await?;
     let len = std::fs::metadata(&path).map_err(AppError::from)?.len();
     if len > CONFLICT_FILE_LIMIT {
         return Err(AppError::new(
@@ -377,7 +589,7 @@ pub async fn write_resolution(
     rel: &str,
     content: &str,
 ) -> Result<(), AppError> {
-    let path = worktree_path(repo, rel)?;
+    let path = conflicted_file(git, repo, rel).await?;
     std::fs::write(&path, content).map_err(AppError::from)?;
     git.write(repo, &["add", "--", rel]).await.map(drop)
 }

@@ -60,6 +60,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         last_commit_message,
         commit_settings,
         conflict_file,
+        rebase_plan,
+        rebase_interactive,
         resolve_conflict,
         checkout,
         checkout_remote,
@@ -420,9 +422,18 @@ async fn commit_settings(state: State<'_, AppState>, repo: u32) -> Result<ops::C
 #[tauri::command]
 async fn conflict_file(state: State<'_, AppState>, repo: u32, path: String) -> Result<String> {
     let root = state.session(repo)?.path().to_owned();
-    tauri::async_runtime::spawn_blocking(move || ops::read_conflicted(&root, &path))
-        .await
-        .map_err(internal)?
+    ops::read_conflicted(&state.git()?, &root, &path).await
+}
+
+/// Commits que entram num rebase sobre `onto`.
+#[tauri::command]
+async fn rebase_plan(
+    state: State<'_, AppState>,
+    repo: u32,
+    onto: String,
+) -> Result<Vec<ops::PlanCommit>> {
+    let root = state.session(repo)?.path().to_owned();
+    ops::rebase_plan(&state.git()?, &root, &onto).await
 }
 
 // --- Escritas ---
@@ -504,6 +515,8 @@ write_cmd!(discard_paths, "Descartar mudanças", (tracked: Vec<String>, untracke
 write_cmd!(ignore_pattern, "Ignorar", (pattern: String), |_git, root| ops::ignore(&root, &pattern));
 write_cmd!(commit, "Commit", (message: String, amend: bool, sign: Option<bool>),
     |git, root| ops::commit(&git, &root, &message, amend, sign));
+write_cmd!(rebase_interactive, "Rebase interativo", (onto: String, steps: Vec<ops::RebaseStep>),
+    |git, root| ops::rebase_interactive(&git, &root, &onto, &steps));
 write_cmd!(resolve_conflict, "Resolver conflito", (path: String, content: String),
     |git, root| ops::write_resolution(&git, &root, &path, &content));
 write_cmd!(apply_lines, "Aplicar linhas", (path: String, index: u32, header: String, lines: Vec<u32>, action: HunkAction),

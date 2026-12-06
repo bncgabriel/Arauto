@@ -1,0 +1,159 @@
+<div class="head">
+  <div class="head-text">
+    <h1>Rebase interativo</h1>
+    <span class="muted">
+      {{ rows().length }} commits de {{ store.currentBranch() ?? 'HEAD' }} sobre
+      <select
+        class="mono onto"
+        aria-label="Base do rebase"
+        (change)="onto.set($any($event.target).value)"
+      >
+        @for (b of bases(); track b) {
+          <option [value]="b" [selected]="b === onto()">{{ b }}</option>
+        }
+      </select>
+      · arraste para reordenar e escolha o que fazer com cada um
+    </span>
+  </div>
+  <button type="button" (click)="cancel()">Cancelar</button>
+  <button
+    type="button"
+    class="primary"
+    [disabled]="!rows().length || !!preview().error || unchanged() || store.busy()"
+    [title]="
+      unchanged() ? 'Nada mudou: mude a ordem ou a ação de algum commit' : (preview().error ?? '')
+    "
+    (click)="start()"
+  >
+    Iniciar rebase
+  </button>
+</div>
+
+<div class="body">
+  <section class="list" aria-label="Lista de commits do rebase">
+    <div class="cols" aria-hidden="true">
+      <span class="grip-col"></span><span class="action-col">Ação</span
+      ><span class="sha-col">Commit</span><span class="grow">Mensagem</span>
+    </div>
+    @if (plan.isLoading() && !plan.hasValue()) {
+      <p class="note">Carregando commits…</p>
+    } @else if (plan.error()) {
+      <p class="note danger-text">Não foi possível listar os commits sobre {{ onto() }}.</p>
+    } @else if (!rows().length) {
+      <p class="note">
+        Nenhum commit de {{ store.currentBranch() ?? 'HEAD' }} fora de {{ onto() }}.
+      </p>
+    }
+    @for (r of rows(); track r.sha; let i = $index) {
+      <div
+        class="row"
+        [class]="r.action"
+        [class.dragging]="dragging() === i"
+        draggable="true"
+        (dragstart)="dragStart($event, i)"
+        (dragend)="dragging.set(undefined)"
+        (dragover)="dragOver($event)"
+        (drop)="drop($event, i)"
+      >
+        <span class="grip" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <circle cx="6" cy="4" r="1.2" />
+            <circle cx="10" cy="4" r="1.2" />
+            <circle cx="6" cy="8" r="1.2" />
+            <circle cx="10" cy="8" r="1.2" />
+            <circle cx="6" cy="12" r="1.2" />
+            <circle cx="10" cy="12" r="1.2" />
+          </svg>
+        </span>
+        <select
+          class="action"
+          [attr.aria-label]="'Ação para ' + r.sha.slice(0, 7)"
+          (change)="setAction(i, $any($event.target).value)"
+        >
+          @for (a of actions; track a.value) {
+            <option [value]="a.value" [selected]="a.value === r.action">{{ a.label }}</option>
+          }
+        </select>
+        <span class="sha mono">{{ r.sha.slice(0, 7) }}</span>
+        @if (r.action === 'reword') {
+          <input
+            type="text"
+            class="grow message"
+            [attr.aria-label]="'Nova mensagem para ' + r.sha.slice(0, 7)"
+            [value]="r.message"
+            (input)="setMessage(i, $any($event.target).value)"
+          />
+        } @else {
+          <span class="grow summary" [title]="r.summary + ' · ' + r.author">{{ r.summary }}</span>
+        }
+        <span class="moves">
+          <button
+            type="button"
+            class="move"
+            [disabled]="i === 0"
+            [attr.aria-label]="'Subir ' + r.sha.slice(0, 7)"
+            (click)="move(i, i - 1)"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            class="move"
+            [disabled]="i === rows().length - 1"
+            [attr.aria-label]="'Descer ' + r.sha.slice(0, 7)"
+            (click)="move(i, i + 1)"
+          >
+            ↓
+          </button>
+        </span>
+      </div>
+    }
+    <div class="legend">
+      <span><strong>Manter</strong> aplica como está</span>
+      <span><strong>Editar mensagem</strong> troca só o texto</span>
+      <span><strong>Juntar</strong> une ao commit acima, somando as mensagens</span>
+      <span><strong>Pausar</strong> para editar arquivos</span>
+      <span><strong>Remover</strong> descarta o commit</span>
+    </div>
+  </section>
+
+  <aside aria-label="Prévia do resultado">
+    <h2 class="section-label">Depois do rebase</h2>
+    <div class="result">
+      @for (c of preview().commits.slice().reverse(); track $index) {
+        <div class="result-row">
+          <span class="node" aria-hidden="true"></span>
+          <span class="grow ellipsis"
+            >{{ c.summary }}
+            @if (c.joined) {
+              <span class="violet small">+{{ c.joined }} juntado{{ c.joined > 1 ? 's' : '' }}</span>
+            }
+            @if (c.paused) {
+              <span class="warning small">pausa aqui</span>
+            }
+          </span>
+        </div>
+      }
+      <div class="result-row muted">
+        <span class="node base" aria-hidden="true"></span><span class="mono">{{ onto() }}</span>
+      </div>
+    </div>
+    <div class="facts">
+      <span class="muted">Commits antes</span><span>{{ rows().length }}</span>
+      <span class="muted">Commits depois</span><span>{{ preview().commits.length }}</span>
+    </div>
+    @if (preview().error; as e) {
+      <p class="box danger">{{ e }}</p>
+    }
+    <p class="box info">
+      Se der conflito, o Arauto abre a tela de conflitos. Dá para abortar a qualquer momento e
+      voltar a como estava.
+    </p>
+    @if (published()) {
+      <p class="box warn">
+        A branch já foi enviada. Depois do rebase, o push precisará de
+        <strong>force-with-lease</strong>.
+      </p>
+    }
+  </aside>
+</div>
