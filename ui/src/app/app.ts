@@ -36,6 +36,7 @@ import { NewPull } from './features/pulls/new-pull';
 import { PullsPage } from './features/pulls/pulls-page';
 import { MyWork } from './features/work/my-work';
 import { ConflictsPage } from './features/conflicts/conflicts-page';
+import { RebasePage } from './features/rebase/rebase-page';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
@@ -68,6 +69,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     NewPull,
     MyWork,
     ConflictsPage,
+    RebasePage,
     ProviderBadge,
     GraphView,
     Sidebar,
@@ -191,6 +193,11 @@ export class App {
             label: 'Guardar alterações (stash)…',
             disabled: !this.store.changeCount(),
             run: () => this.stash(),
+          },
+          {
+            label: 'Rebase interativo…',
+            disabled: !repo || !this.store.currentBranch() || !!this.store.status()?.pending,
+            run: () => this.store.startRebase(),
           },
           {
             label: 'Criar pull request…',

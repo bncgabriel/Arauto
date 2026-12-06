@@ -78,6 +78,15 @@ export class RepoStore {
   /** Arquivo aberto na tela de conflitos. */
   readonly conflictPath = signal<string | undefined>(undefined);
 
+  /** Base do rebase interativo aberto. */
+  readonly rebaseOnto = signal<string | undefined>(undefined);
+
+  /** Abre o rebase interativo da branch atual sobre `onto`. */
+  startRebase(onto?: string): void {
+    this.rebaseOnto.set(onto);
+    this.view.set('rebase');
+  }
+
   /** Abre a tela de conflitos (no arquivo pedido, se houver). */
   resolveConflicts(path?: string): void {
     this.conflictPath.set(path);

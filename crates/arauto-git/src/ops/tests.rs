@@ -521,6 +521,7 @@ async fn shallow_clone_brings_only_the_last_commit() {
 #[tokio::test]
 async fn conflict_file_is_read_and_resolved_inside_the_repo() {
     let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "base.txt", "x\n", "outro arquivo").await;
     commit_file(&git, &p, "a.txt", "base\n", "base").await;
     git.write(&p, &["switch", "-q", "-c", "outra"])
         .await
@@ -530,10 +531,23 @@ async fn conflict_file_is_read_and_resolved_inside_the_repo() {
     commit_file(&git, &p, "a.txt", "nossa\n", "nossa").await;
     assert!(git.write(&p, &["merge", "outra"]).await.is_err());
 
-    let text = read_conflicted(&p, "a.txt").unwrap();
+    let text = read_conflicted(&git, &p, "a.txt").await.unwrap();
     assert!(text.contains("<<<<<<<") && text.contains("nossa") && text.contains("deles"));
-    assert!(read_conflicted(&p, "../fora.txt").is_err());
-    assert!(read_conflicted(&p, "/etc/passwd").is_err());
+    // Só arquivos em conflito: nada fora do repositório, nada em .git.
+    assert!(read_conflicted(&git, &p, "../fora.txt").await.is_err());
+    assert!(read_conflicted(&git, &p, "/etc/passwd").await.is_err());
+    assert!(read_conflicted(&git, &p, "base.txt").await.is_err());
+    assert!(
+        write_resolution(&git, &p, ".git/hooks/pre-commit", "#!/bin/sh\n")
+            .await
+            .is_err()
+    );
+    assert!(
+        write_resolution(&git, &p, ".GIT/config", "x")
+            .await
+            .is_err()
+    );
+    assert!(!p.join(".git/hooks/pre-commit").exists());
 
     write_resolution(&git, &p, "a.txt", "nossa\ndeles\n")
         .await
@@ -548,4 +562,62 @@ async fn conflict_file_is_read_and_resolved_inside_the_repo() {
         std::fs::read_to_string(p.join("a.txt")).unwrap(),
         "nossa\ndeles\n"
     );
+}
+
+#[tokio::test]
+async fn interactive_rebase_reorders_drops_rewords_and_fixes_up() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "base.txt", "b\n", "base").await;
+    git.write(&p, &["switch", "-q", "-c", "feat"])
+        .await
+        .unwrap();
+    commit_file(&git, &p, "a.txt", "a\n", "um").await;
+    commit_file(&git, &p, "b.txt", "b\n", "dois").await;
+    commit_file(&git, &p, "a.txt", "a2\n", "ajuste do um").await;
+    commit_file(&git, &p, "c.txt", "c\n", "debug").await;
+
+    let plan = rebase_plan(&git, &p, "main").await.unwrap();
+    let subjects: Vec<_> = plan.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(subjects, ["um", "dois", "ajuste do um", "debug"]);
+    let sha = |i: usize| plan[i].sha.clone();
+    let step = |i: usize, action, message: Option<&str>| RebaseStep {
+        sha: sha(i),
+        action,
+        message: message.map(str::to_owned),
+    };
+
+    // Lista que não bate com o plano é recusada.
+    assert!(
+        rebase_interactive(&git, &p, "main", &[step(0, RebaseAction::Pick, None)])
+            .await
+            .is_err()
+    );
+    // Juntar no primeiro também.
+    let bad = [
+        step(2, RebaseAction::Fixup, None),
+        step(0, RebaseAction::Pick, None),
+        step(1, RebaseAction::Pick, None),
+        step(3, RebaseAction::Pick, None),
+    ];
+    assert!(rebase_interactive(&git, &p, "main", &bad).await.is_err());
+
+    let steps = [
+        step(0, RebaseAction::Reword, Some("primeiro: um")),
+        step(2, RebaseAction::Fixup, None),
+        step(1, RebaseAction::Pick, None),
+        step(3, RebaseAction::Drop, None),
+    ];
+    rebase_interactive(&git, &p, "main", &steps).await.unwrap();
+
+    let log = git
+        .read(&p, &["log", "--format=%s", "main..HEAD"])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(log.lines().collect::<Vec<_>>(), ["dois", "primeiro: um"]);
+    assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "a2\n");
+    assert!(!p.join("c.txt").exists());
+    let git_dir = git_dir(&git, &p).await.unwrap();
+    assert!(!git_dir.join("arauto-rebase").exists());
+    assert!(!git_dir.join("rebase-merge").exists());
 }
