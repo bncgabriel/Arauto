@@ -1,0 +1,275 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--warning);
+}
+
+.banner strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.soft {
+  color: var(--text-soft);
+}
+
+.banner button {
+  height: 32px;
+  border-radius: 7px;
+}
+
+.outline {
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  background: none;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.files {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 264px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 12px 8px;
+  border-right: 1px solid var(--border);
+}
+
+.files h2 {
+  margin: 0;
+  padding: 0 8px 6px;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+}
+
+.file[aria-current='true'],
+.file[aria-current='true']:hover {
+  background: var(--selection);
+}
+
+.mark {
+  width: 14px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.name {
+  flex: 1;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.done .name {
+  color: var(--text-soft);
+}
+
+.editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sides {
+  display: flex;
+  flex: none;
+  height: 40%;
+  min-height: 140px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.side + .side {
+  border-left: 1px solid var(--border);
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--surface-raised);
+  font-weight: 500;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ours .dot {
+  background: var(--lane-0);
+}
+
+.theirs .dot {
+  background: var(--lane-2);
+}
+
+.code {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  line-height: 22px;
+  white-space: pre;
+}
+
+.ours .code {
+  background: color-mix(in srgb, var(--lane-0) 8%, transparent);
+}
+
+.theirs .code {
+  background: color-mix(in srgb, var(--lane-2) 8%, transparent);
+}
+
+.base {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.base .code {
+  max-height: 120px;
+}
+
+.result {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sidebar);
+}
+
+textarea.code {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  resize: none;
+  outline: none;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.tiny {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--selection);
+  color: var(--accent-text);
+  font-size: 11.5px;
+}
+
+.theirs .tiny {
+  background: color-mix(in srgb, var(--lane-2) 22%, transparent);
+  color: var(--violet);
+}
+
+.tiny.outline {
+  border: 1px solid var(--border-control);
+  background: none;
+  color: var(--text);
+}
+
+.success-bg {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+
+.link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 12px;
+}
+
+.link:hover:not(:disabled) {
+  background: none;
+}
+
+.note {
+  margin: 0;
+  padding: 20px;
+  color: var(--text-muted);
+}
+
+.note p {
+  margin: 0 0 12px;
+}
+
+.small {
+  font-size: 11px;
+}
+
+.warning {
+  color: var(--warning);
+}
+
+.success {
+  color: var(--success);
+}
+
+.muted {
+  color: var(--text-muted);
+  font-weight: 400;
+}

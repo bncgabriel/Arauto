@@ -59,6 +59,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         commit,
         last_commit_message,
         commit_settings,
+        conflict_file,
+        resolve_conflict,
         checkout,
         checkout_remote,
         checkout_detached,
@@ -414,6 +416,15 @@ async fn commit_settings(state: State<'_, AppState>, repo: u32) -> Result<ops::C
     ops::commit_settings(&state.git()?, &root).await
 }
 
+/// Arquivo em conflito como está na árvore, com os marcadores.
+#[tauri::command]
+async fn conflict_file(state: State<'_, AppState>, repo: u32, path: String) -> Result<String> {
+    let root = state.session(repo)?.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || ops::read_conflicted(&root, &path))
+        .await
+        .map_err(internal)?
+}
+
 // --- Escritas ---
 
 /// Roda `f` pela fila (escrita, uma por vez no repositório). Ao terminar, com
@@ -493,6 +504,8 @@ write_cmd!(discard_paths, "Descartar mudanças", (tracked: Vec<String>, untracke
 write_cmd!(ignore_pattern, "Ignorar", (pattern: String), |_git, root| ops::ignore(&root, &pattern));
 write_cmd!(commit, "Commit", (message: String, amend: bool, sign: Option<bool>),
     |git, root| ops::commit(&git, &root, &message, amend, sign));
+write_cmd!(resolve_conflict, "Resolver conflito", (path: String, content: String),
+    |git, root| ops::write_resolution(&git, &root, &path, &content));
 write_cmd!(apply_lines, "Aplicar linhas", (path: String, index: u32, header: String, lines: Vec<u32>, action: HunkAction),
 |git, root| async move {
     let lines: Vec<usize> = lines.into_iter().map(|l| l as usize).collect();

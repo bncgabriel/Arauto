@@ -438,12 +438,21 @@
     </section>
   }
   @if (pending(); as label) {
-    <section class="banner warn" role="status">
-      <strong>{{ label }}</strong>
-      <span>Resolva os conflitos, marque os arquivos como resolvidos e continue.</span>
-      <button type="button" class="small primary" (click)="resolvePending(false)">Continuar</button>
-      <button type="button" class="small danger" (click)="resolvePending(true)">Abortar</button>
-    </section>
+    @if (store.view() !== 'conflicts') {
+      <section class="banner warn" role="status">
+        <strong>{{ label }}</strong>
+        <span>Resolva os conflitos, marque os arquivos como resolvidos e continue.</span>
+        @if (conflictCount()) {
+          <button type="button" class="small" (click)="store.resolveConflicts()">
+            Resolver conflitos ({{ conflictCount() }})
+          </button>
+        }
+        <button type="button" class="small primary" (click)="resolvePending(false)">
+          Continuar
+        </button>
+        <button type="button" class="small danger" (click)="resolvePending(true)">Abortar</button>
+      </section>
+    }
   } @else if (store.detached()) {
     <section class="banner warn" role="status">
       <strong>HEAD destacado</strong>
@@ -482,6 +491,9 @@
         }
         @case ('work') {
           <app-my-work class="page-span" />
+        }
+        @case ('conflicts') {
+          <app-conflicts-page class="page-span" />
         }
         @default {
           <section class="center">

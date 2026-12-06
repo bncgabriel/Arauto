@@ -325,6 +325,63 @@ pub async fn resolve_pending(
     git.write(repo, &[cmd, action]).await.map(drop)
 }
 
+/// Caminho de um arquivo da árvore de trabalho, sem sair do repositório
+/// (nada de absolutos, `..` ou links simbólicos para fora).
+fn worktree_path(repo: &Path, rel: &str) -> Result<std::path::PathBuf, AppError> {
+    let invalid = || AppError::new(ErrorCode::Internal, format!("caminho inválido: {rel:?}"));
+    let p = Path::new(rel);
+    if rel.is_empty()
+        || p.is_absolute()
+        || p.components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(invalid());
+    }
+    let root = repo.canonicalize().map_err(AppError::from)?;
+    let full = root.join(p);
+    let real = full.canonicalize().map_err(AppError::from)?;
+    if !real.starts_with(&root) {
+        return Err(invalid());
+    }
+    Ok(full)
+}
+
+/// Limite para abrir um arquivo no editor de conflitos.
+const CONFLICT_FILE_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// Conteúdo atual (com os marcadores de conflito) de um arquivo da árvore.
+pub fn read_conflicted(repo: &Path, rel: &str) -> Result<String, AppError> {
+    let path = worktree_path(repo, rel)?;
+    let len = std::fs::metadata(&path).map_err(AppError::from)?.len();
+    if len > CONFLICT_FILE_LIMIT {
+        return Err(AppError::new(
+            ErrorCode::GitFailed,
+            "Arquivo grande demais para o editor de conflitos",
+        )
+        .with_action("Resolva no seu editor e marque como resolvido"));
+    }
+    let bytes = std::fs::read(&path).map_err(AppError::from)?;
+    String::from_utf8(bytes).map_err(|_| {
+        AppError::new(
+            ErrorCode::GitFailed,
+            "Arquivo binário ou com codificação não UTF-8",
+        )
+        .with_action("Resolva no seu editor e marque como resolvido")
+    })
+}
+
+/// Grava a versão resolvida e marca o arquivo como resolvido (`git add`).
+pub async fn write_resolution(
+    git: &GitCli,
+    repo: &Path,
+    rel: &str,
+    content: &str,
+) -> Result<(), AppError> {
+    let path = worktree_path(repo, rel)?;
+    std::fs::write(&path, content).map_err(AppError::from)?;
+    git.write(repo, &["add", "--", rel]).await.map(drop)
+}
+
 pub async fn stash_push(
     git: &GitCli,
     repo: &Path,
