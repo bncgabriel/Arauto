@@ -1,0 +1,133 @@
+<form class="page" (submit)="$event.preventDefault(); submit()">
+  <div class="head">
+    <div class="head-text">
+      <h1>Nova issue</h1>
+      <span class="muted">Cria direto no provedor, sem abrir o navegador</span>
+    </div>
+    @if (store.forge(); as f) {
+      <span class="repo"
+        >{{ f.owner }}/{{ f.name }} ·
+        <app-provider [kind]="githubKind(f.host)" [host]="f.host" [size]="12"
+      /></span>
+    }
+  </div>
+
+  <div class="split">
+    <div class="main">
+      <div class="templates">
+        <span class="muted small">Modelo</span>
+        <div class="chips" role="group" aria-label="Modelo">
+          @for (t of templates; track t.name) {
+            <button
+              type="button"
+              class="chip"
+              [attr.aria-pressed]="template() === t.name"
+              (click)="pickTemplate(t.name)"
+            >
+              {{ t.name }}
+            </button>
+          }
+        </div>
+      </div>
+      <label class="field">
+        Título
+        <input
+          type="text"
+          class="title"
+          required
+          [value]="title()"
+          (input)="title.set($any($event.target).value)"
+        />
+      </label>
+      <label class="field grow">
+        Descrição · Markdown
+        <textarea
+          class="mono"
+          [value]="body()"
+          (input)="body.set($any($event.target).value)"
+        ></textarea>
+      </label>
+    </div>
+
+    <aside aria-label="Metadados da issue">
+      <div class="group">
+        <span class="muted small">Responsáveis</span>
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="assignMe()"
+            (change)="assignMe.set($any($event.target).checked)"
+          />Eu ({{ store.account()?.login }})</label
+        >
+      </div>
+
+      <div class="group">
+        <span class="muted small">Labels</span>
+        @if (issues.options.isLoading()) {
+          <span class="faint small">Carregando…</span>
+        }
+        <div class="labels">
+          @for (l of issues.options.value()?.labels ?? []; track l.name) {
+            <button
+              type="button"
+              class="label"
+              [style.--c]="color(l.color)"
+              [attr.aria-pressed]="labels().includes(l.name)"
+              (click)="toggleLabel(l.name)"
+            >
+              {{ l.name }}
+            </button>
+          } @empty {
+            @if (!issues.options.isLoading()) {
+              <span class="faint small">O repositório não tem labels.</span>
+            }
+          }
+        </div>
+      </div>
+
+      <label class="field">
+        Milestone
+        <select (change)="setMilestone($any($event.target).value)">
+          <option value="">Nenhuma</option>
+          @for (m of issues.options.value()?.milestones ?? []; track m.number) {
+            <option [value]="m.number">{{ m.title }}</option>
+          }
+        </select>
+      </label>
+
+      <div class="card">
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="branchAfter()"
+            (change)="branchAfter.set($any($event.target).checked)"
+          />Criar branch logo depois</label
+        >
+        @if (branchAfter()) {
+          <div class="chips" role="group" aria-label="Tipo de branch">
+            @for (p of settings.value().patterns; track p.type) {
+              <button
+                type="button"
+                class="chip"
+                [attr.aria-pressed]="type() === p.type"
+                (click)="type.set(p.type)"
+              >
+                {{ p.type }}
+              </button>
+            }
+          </div>
+          <span class="muted small"
+            >Prévia: <span class="mono accent">{{ preview() }}</span></span
+          >
+        }
+      </div>
+    </aside>
+  </div>
+
+  <div class="foot">
+    <button type="button" (click)="store.view.set('issues')">Cancelar</button>
+    <button type="submit" class="primary" [disabled]="!title().trim() || store.busy()">
+      Criar issue
+    </button>
+  </div>
+</form>

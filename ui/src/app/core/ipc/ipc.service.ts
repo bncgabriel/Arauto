@@ -12,6 +12,10 @@ import type { ForgeAccount } from './bindings/ForgeAccount';
 import type { ForgeRepo } from './bindings/ForgeRepo';
 import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
+import type { Issue } from './bindings/Issue';
+import type { IssueOptions } from './bindings/IssueOptions';
+import type { IssueState } from './bindings/IssueState';
+import type { NewIssue } from './bindings/NewIssue';
 import type { JobEvent } from './bindings/JobEvent';
 import type { PendingOp } from './bindings/PendingOp';
 import type { RepoChanged } from './bindings/RepoChanged';
@@ -76,6 +80,10 @@ interface Commands {
   forge_device_start: { args: None; result: DeviceCode };
   forge_device_wait: { args: None; result: ForgeAccount };
   forge_device_cancel: { args: None; result: void };
+  forge_issues: { args: R & { issueState: IssueState; mine: boolean }; result: Issue[] };
+  forge_issue_options: { args: R; result: IssueOptions };
+  forge_issue_assign: { args: R & { number: number }; result: Issue };
+  forge_issue_create: { args: R & { issue: NewIssue }; result: Issue };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };
     result: void;

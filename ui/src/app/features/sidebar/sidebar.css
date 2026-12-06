@@ -24,6 +24,12 @@ h2 {
   padding: 0 10px 4px;
 }
 
+.views {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .wip {
   justify-content: space-between;
   height: 32px;

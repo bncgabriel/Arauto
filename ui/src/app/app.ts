@@ -31,6 +31,8 @@ import { CommitPanel } from './features/commit/commit-panel';
 import { DiffPanel } from './features/diff/diff-panel';
 import { GraphView } from './features/graph/graph-view';
 import { Home } from './features/home/home';
+import { IssuesPage } from './features/issues/issues-page';
+import { NewIssue } from './features/issues/new-issue';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
@@ -57,6 +59,8 @@ const PENDING_LABEL: Record<PendingOp, string> = {
 @Component({
   selector: 'app-root',
   imports: [
+    IssuesPage,
+    NewIssue,
     ProviderBadge,
     GraphView,
     Sidebar,

@@ -139,3 +139,70 @@ pub enum MergeMethod {
     Squash,
     Rebase,
 }
+
+/// Etiqueta de issue ou PR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Label {
+    pub name: String,
+    /// Cor em hexadecimal, sem `#`.
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Milestone {
+    pub number: u32,
+    pub title: String,
+}
+
+/// Issue do repositório.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Issue {
+    pub number: u32,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    /// `open` ou `closed`.
+    pub state: String,
+    pub labels: Vec<Label>,
+    pub assignees: Vec<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<Milestone>,
+    pub comments: u32,
+    pub url: String,
+    /// ISO 8601, como a API devolve.
+    pub created_at: String,
+}
+
+/// Filtro da lista de issues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum IssueState {
+    Open,
+    Closed,
+}
+
+/// Dados de uma issue nova.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct NewIssue {
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<u32>,
+}
+
+/// Opções para o formulário de nova issue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct IssueOptions {
+    pub labels: Vec<Label>,
+    pub milestones: Vec<Milestone>,
+}

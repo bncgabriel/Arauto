@@ -1,10 +1,35 @@
 <nav aria-label="Repositório">
-  <button type="button" class="wip" [class.active]="!store.selectedCommit()" (click)="showWip()">
-    <span>Alterações locais</span>
-    @if (store.changeCount()) {
-      <span class="badge">{{ store.changeCount() }}</span>
+  <div class="views">
+    <button
+      type="button"
+      class="wip"
+      [class.active]="store.view() === 'history' && !!store.selectedCommit()"
+      (click)="showHistory()"
+    >
+      <span>Histórico</span>
+    </button>
+    <button
+      type="button"
+      class="wip"
+      [class.active]="store.view() === 'history' && !store.selectedCommit()"
+      (click)="showWip()"
+    >
+      <span>Alterações locais</span>
+      @if (store.changeCount()) {
+        <span class="badge">{{ store.changeCount() }}</span>
+      }
+    </button>
+    @if (store.forge()) {
+      <button
+        type="button"
+        class="wip"
+        [class.active]="store.view() === 'issues' || store.view() === 'new-issue'"
+        (click)="store.view.set('issues')"
+      >
+        <span>Issues</span>
+      </button>
     }
-  </button>
+  </div>
 
   <section>
     <h2 class="section-label">Branches locais</h2>
