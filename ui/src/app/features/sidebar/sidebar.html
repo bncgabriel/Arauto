@@ -1,6 +1,13 @@
-<nav aria-label="Referências">
-  <details open>
-    <summary>Branches ({{ locals().length }})</summary>
+<nav aria-label="Repositório">
+  <button type="button" class="wip" [class.active]="!store.selectedCommit()" (click)="showWip()">
+    <span>Alterações locais</span>
+    @if (store.changeCount()) {
+      <span class="badge">{{ store.changeCount() }}</span>
+    }
+  </button>
+
+  <section>
+    <h2 class="section-label">Branches locais</h2>
     @for (r of locals(); track r.full_name) {
       <div
         class="item"
@@ -11,96 +18,215 @@
         (dragend)="drag.end()"
         (dragover)="drag.over($event, r.name)"
         (drop)="drag.drop($event, r.name)"
+        (contextmenu)="toggleMenu($event, r.full_name)"
       >
         <button
           type="button"
           class="name"
           (click)="reveal(r)"
-          (dblclick)="checkout(r)"
-          [title]="r.name + (r.upstream ? ' → ' + r.upstream : '')"
+          (dblclick)="switchTo(r)"
+          [title]="
+            r.name +
+            (r.upstream ? ' → ' + r.upstream : '') +
+            '\nDuplo clique: trocar para esta branch.'
+          "
         >
-          {{ r.is_head ? '● ' : '' }}{{ r.name }}
+          <span class="dot" [style.background]="dot(r.name)"></span>
+          <span class="label">{{ r.name }}</span>
+          <span class="track" [class.gone]="r.upstream_gone">
+            @if (r.upstream_gone) {
+              upstream apagado
+            } @else {
+              @if (r.ahead) {
+                <span class="added-text">↑{{ r.ahead }}</span>
+              }
+              @if (r.behind) {
+                <span class="muted">↓{{ r.behind }}</span>
+              }
+            }
+          </span>
         </button>
-        <span class="track" [class.gone]="r.upstream_gone">{{ track(r) }}</span>
-        <span class="row-actions">
-          @if (!r.is_head) {
-            <button type="button" class="small" (click)="checkout(r)" title="git switch">
-              Trocar
-            </button>
-            <button type="button" class="small" (click)="merge(r)">Merge</button>
-            <button type="button" class="small" (click)="rebase(r)">Rebase</button>
-          }
-          <button type="button" class="small" (click)="rename(r)">Renomear</button>
-          @if (!r.is_head) {
-            <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
-          }
-        </span>
+        <button
+          type="button"
+          class="more"
+          aria-label="Ações da branch"
+          (click)="toggleMenu($event, r.full_name)"
+        >
+          ⋯
+        </button>
+        @if (menu() === r.full_name) {
+          <div class="menu" role="menu">
+            @if (!r.is_head) {
+              <button type="button" role="menuitem" (click)="switchTo(r)">Trocar para ela</button>
+              <button type="button" role="menuitem" (click)="merge(r)">
+                Merge em {{ store.currentBranch() ?? 'HEAD' }}
+              </button>
+              <button type="button" role="menuitem" (click)="rebase(r)">
+                Rebase de {{ store.currentBranch() ?? 'HEAD' }} sobre ela
+              </button>
+            }
+            <button type="button" role="menuitem" (click)="rename(r)">Renomear…</button>
+            @if (!r.is_head) {
+              <button type="button" role="menuitem" class="danger-text" (click)="remove(r)">
+                Apagar…
+              </button>
+            }
+          </div>
+        }
       </div>
     }
-  </details>
+  </section>
 
-  <details>
-    <summary>Remotas ({{ remotes().length }})</summary>
-    @for (r of remotes(); track r.full_name) {
-      <div
-        class="item"
-        draggable="true"
-        (dragstart)="drag.start($event, r.name)"
-        (dragend)="drag.end()"
-      >
-        <button
-          type="button"
-          class="name"
-          (click)="reveal(r)"
-          (dblclick)="checkout(r)"
-          [title]="r.name"
+  <section class="groups">
+    <details>
+      <summary>
+        <span>Remotos</span><span class="count">{{ remotes().length }}</span>
+      </summary>
+      @for (r of remotes(); track r.full_name) {
+        <div
+          class="item"
+          draggable="true"
+          (dragstart)="drag.start($event, r.name)"
+          (dragend)="drag.end()"
+          (contextmenu)="toggleMenu($event, r.full_name)"
         >
-          {{ r.name }}
-        </button>
-        <span class="row-actions">
-          <button type="button" class="small" (click)="checkout(r)" title="git switch">
-            Trocar
+          <button
+            type="button"
+            class="name"
+            (click)="reveal(r)"
+            (dblclick)="switchTo(r)"
+            [title]="r.name"
+          >
+            <span class="label">{{ r.name }}</span>
           </button>
-          <button type="button" class="small" (click)="merge(r)">Merge</button>
-          <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
-        </span>
-      </div>
-    }
-  </details>
+          <button
+            type="button"
+            class="more"
+            aria-label="Ações da branch remota"
+            (click)="toggleMenu($event, r.full_name)"
+          >
+            ⋯
+          </button>
+          @if (menu() === r.full_name) {
+            <div class="menu" role="menu">
+              <button type="button" role="menuitem" (click)="switchTo(r)">Trocar para ela</button>
+              <button type="button" role="menuitem" (click)="merge(r)">
+                Merge em {{ store.currentBranch() ?? 'HEAD' }}
+              </button>
+              <button type="button" role="menuitem" class="danger-text" (click)="remove(r)">
+                Apagar no remoto…
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </details>
 
-  <details>
-    <summary>Tags ({{ tags().length }})</summary>
-    @for (r of tags(); track r.full_name) {
-      <div class="item">
-        <button type="button" class="name" (click)="reveal(r)" [title]="r.name">
-          {{ r.name }}
-        </button>
-        <span class="row-actions">
-          <button type="button" class="small" (click)="pushTag(r)">Enviar</button>
-          <button type="button" class="small danger-text" (click)="remove(r)">Apagar</button>
-        </span>
-      </div>
-    }
-  </details>
+    <details>
+      <summary>
+        <span>Tags</span><span class="count">{{ tags().length }}</span>
+      </summary>
+      @for (r of tags(); track r.full_name) {
+        <div class="item" (contextmenu)="toggleMenu($event, r.full_name)">
+          <button type="button" class="name" (click)="reveal(r)" [title]="r.name">
+            <span class="label">{{ r.name }}</span>
+          </button>
+          <button
+            type="button"
+            class="more"
+            aria-label="Ações da tag"
+            (click)="toggleMenu($event, r.full_name)"
+          >
+            ⋯
+          </button>
+          @if (menu() === r.full_name) {
+            <div class="menu" role="menu">
+              <button type="button" role="menuitem" (click)="pushTag(r)">Enviar ao remoto</button>
+              <button type="button" role="menuitem" class="danger-text" (click)="remove(r)">
+                Apagar…
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </details>
 
-  <details [open]="stashes().length > 0">
-    <summary>Stashes ({{ stashes().length }})</summary>
-    @for (s of stashes(); track s.id) {
-      <div class="item">
+    <details [open]="stashes().length > 0">
+      <summary>
+        <span>Stashes</span><span class="count">{{ stashes().length }}</span>
+      </summary>
+      @for (s of stashes(); track s.id) {
+        <div class="item" (contextmenu)="toggleMenu($event, s.id)">
+          <button
+            type="button"
+            class="name"
+            (click)="store.selectedCommit.set(s.id)"
+            [title]="s.message"
+          >
+            <span class="label">{{ s.message }}</span>
+          </button>
+          <button
+            type="button"
+            class="more"
+            aria-label="Ações do stash"
+            (click)="toggleMenu($event, s.id)"
+          >
+            ⋯
+          </button>
+          @if (menu() === s.id) {
+            <div class="menu" role="menu">
+              <button type="button" role="menuitem" (click)="stash(s, 'apply')">Aplicar</button>
+              <button type="button" role="menuitem" (click)="stash(s, 'pop')">
+                Aplicar e remover (pop)
+              </button>
+              <button type="button" role="menuitem" class="danger-text" (click)="stash(s, 'drop')">
+                Apagar…
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </details>
+  </section>
+
+  <span class="fill"></span>
+
+  <section class="accounts">
+    <h2 class="section-label">Contas</h2>
+    @if (store.account(); as a) {
+      <div class="account">
+        <span class="online" aria-hidden="true"></span>
+        <app-provider
+          class="label"
+          [kind]="githubKind(store.forge()?.host)"
+          [host]="store.forge()?.host"
+        />
+        <span class="state">{{ a.login }}</span>
         <button
           type="button"
-          class="name"
-          (click)="store.selectedCommit.set(s.id)"
-          [title]="s.message"
+          class="more"
+          aria-label="Desconectar a conta do GitHub"
+          title="Desconectar"
+          (click)="disconnect.emit()"
         >
-          {{ s.message }}
+          ×
         </button>
-        <span class="row-actions">
-          <button type="button" class="small" (click)="stash(s, 'apply')">Aplicar</button>
-          <button type="button" class="small" (click)="stash(s, 'pop')">Pop</button>
-          <button type="button" class="small danger-text" (click)="stash(s, 'drop')">Apagar</button>
-        </span>
+      </div>
+    } @else if (store.forge()) {
+      <div class="account">
+        <span class="offline" aria-hidden="true"></span>
+        <app-provider
+          class="label"
+          [kind]="githubKind(store.forge()?.host)"
+          [host]="store.forge()?.host"
+        />
+        <span class="state">não conectado</span>
       </div>
     }
-  </details>
+    @if (store.forge() && !store.account()) {
+      <button type="button" class="add" (click)="connect.emit()">+ Conectar GitHub</button>
+    } @else if (!store.forge()) {
+      <p class="hint">Nenhum remoto no GitHub neste repositório.</p>
+    }
+  </section>
 </nav>

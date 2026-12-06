@@ -10,6 +10,14 @@ export type AppInfo = { version: string, min_git_version: string,
  */
 git_version?: string, 
 /**
+ * Onde o `git` foi encontrado.
+ */
+git_path?: string, 
+/**
+ * O login pelo navegador no GitHub está disponível nesta versão.
+ */
+github_browser_login: boolean, 
+/**
  * Problema com o `git` do sistema, com a ação sugerida.
  */
 git_error?: AppError, };

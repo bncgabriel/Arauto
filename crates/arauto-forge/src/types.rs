@@ -26,6 +26,23 @@ pub struct ForgeAccount {
     pub name: Option<String>,
 }
 
+/// Repositório da conta no provedor, para clonar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct AccountRepo {
+    /// `dono/nome`.
+    pub full_name: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `public`, `private` ou `internal`.
+    pub visibility: String,
+    pub clone_url: String,
+    pub ssh_url: String,
+    /// Último push ou atualização, em ISO 8601.
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]

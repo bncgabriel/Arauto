@@ -7,7 +7,7 @@ use reqwest::{Method, StatusCode, header};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::types::ForgeAccount;
+use crate::types::{AccountRepo, ForgeAccount};
 
 /// Cliente autenticado com um token. O token nunca aparece em logs nem em erros.
 pub struct GitHub {
@@ -29,6 +29,18 @@ impl std::fmt::Debug for GitHub {
 struct User {
     login: String,
     name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Repo {
+    full_name: String,
+    description: Option<String>,
+    private: bool,
+    visibility: Option<String>,
+    clone_url: String,
+    ssh_url: String,
+    pushed_at: Option<String>,
+    updated_at: String,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +90,30 @@ impl GitHub {
             login: u.login,
             name: u.name.filter(|n| !n.is_empty()),
         })
+    }
+
+    /// Repositórios a que a conta tem acesso, do mais recente ao mais antigo
+    /// (só a primeira página, até 100).
+    pub async fn repos(&self) -> Result<Vec<AccountRepo>, AppError> {
+        let repos: Vec<Repo> = self
+            .request(
+                Method::GET,
+                "/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
+            )
+            .await?;
+        Ok(repos
+            .into_iter()
+            .map(|r| AccountRepo {
+                full_name: r.full_name,
+                description: r.description.filter(|d| !d.is_empty()),
+                visibility: r
+                    .visibility
+                    .unwrap_or_else(|| if r.private { "private" } else { "public" }.to_owned()),
+                clone_url: r.clone_url,
+                ssh_url: r.ssh_url,
+                updated_at: r.pushed_at.unwrap_or(r.updated_at),
+            })
+            .collect())
     }
 
     async fn request<T: DeserializeOwned>(
@@ -165,6 +201,33 @@ mod tests {
         assert_eq!(acc.login, "octo");
         assert_eq!(acc.name.as_deref(), Some("Octo Cat"));
         assert_eq!(acc.host, "github.com");
+    }
+
+    #[tokio::test]
+    async fn repos_lists_visibility_and_last_push() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/user/repos"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"full_name": "octo/app", "description": "", "private": true,
+                 "clone_url": "https://github.com/octo/app.git",
+                 "ssh_url": "git@github.com:octo/app.git",
+                 "pushed_at": "2026-12-01T10:00:00Z", "updated_at": "2026-11-01T10:00:00Z"},
+                {"full_name": "org/lib", "description": "Uma lib", "private": false,
+                 "visibility": "internal", "clone_url": "https://github.com/org/lib.git",
+                 "ssh_url": "git@github.com:org/lib.git", "pushed_at": null,
+                 "updated_at": "2026-10-01T10:00:00Z"}
+            ])))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let repos = gh.repos().await.unwrap();
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].visibility, "private");
+        assert_eq!(repos[0].description, None);
+        assert_eq!(repos[0].updated_at, "2026-12-01T10:00:00Z");
+        assert_eq!(repos[1].visibility, "internal");
+        assert_eq!(repos[1].updated_at, "2026-10-01T10:00:00Z");
     }
 
     #[tokio::test]

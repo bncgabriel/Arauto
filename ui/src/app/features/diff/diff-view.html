@@ -16,7 +16,7 @@
         <button type="button" class="small" (click)="act(i, h.header, 'stage')">
           Stage do trecho
         </button>
-        <button type="button" class="small danger-text" (click)="act(i, h.header, 'discard')">
+        <button type="button" class="small ghost danger-text" (click)="act(i, h.header, 'discard')">
           Descartar trecho
         </button>
       } @else if (mode() === 'staged') {
@@ -25,17 +25,42 @@
         </button>
       }
     </header>
-    <table>
-      <tbody>
-        @for (l of h.lines; track $index) {
-          <tr [class]="l.kind">
-            <td class="no">{{ l.old_no ?? '' }}</td>
-            <td class="no">{{ l.new_no ?? '' }}</td>
-            <td class="sign">{{ l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : '' }}</td>
-            <td class="text">{{ l.text }}</td>
-          </tr>
-        }
-      </tbody>
-    </table>
+    @if (split()) {
+      <table class="split">
+        <tbody>
+          @for (r of splitHunks()[i]; track $index) {
+            <tr>
+              @if (r.left; as l) {
+                <td class="no" [class]="l.kind">{{ l.old_no ?? '' }}</td>
+                <td class="text" [class]="l.kind">{{ l.text }}</td>
+              } @else {
+                <td class="no empty"></td>
+                <td class="text empty"></td>
+              }
+              @if (r.right; as l) {
+                <td class="no divider" [class]="l.kind">{{ l.new_no ?? '' }}</td>
+                <td class="text" [class]="l.kind">{{ l.text }}</td>
+              } @else {
+                <td class="no divider empty"></td>
+                <td class="text empty"></td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    } @else {
+      <table>
+        <tbody>
+          @for (l of h.lines; track $index) {
+            <tr [class]="l.kind">
+              <td class="no">{{ l.old_no ?? '' }}</td>
+              <td class="no">{{ l.new_no ?? '' }}</td>
+              <td class="sign">{{ sign(l.kind) }}</td>
+              <td class="text">{{ l.text }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
   </section>
 }

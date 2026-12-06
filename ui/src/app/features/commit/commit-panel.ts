@@ -1,17 +1,14 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  resource,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 
+import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import type { ResetMode } from '../../core/ipc/bindings/ResetMode';
 import { IpcService } from '../../core/ipc/ipc.service';
+import { CommitData } from '../../core/repo/commit-data';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
-import { DiffView } from '../diff/diff-view';
+import { BranchDialogService } from '../branch/branch-dialog.service';
+import { ProviderBadge, githubKind } from '../../core/ui/provider';
 
 const RESET_TEXT: Record<ResetMode, string> = {
   soft: 'mantém as alterações no stage',
@@ -21,46 +18,63 @@ const RESET_TEXT: Record<ResetMode, string> = {
 
 @Component({
   selector: 'app-commit-panel',
-  imports: [DiffView],
   templateUrl: './commit-panel.html',
   styleUrl: './commit-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
 })
 export class CommitPanel {
+  protected readonly githubKind = githubKind;
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
 
-  protected readonly selectedFile = signal<string | undefined>(undefined);
+  protected readonly data = inject(CommitData);
+  private readonly branches = inject(BranchDialogService);
+  protected readonly details = this.data.details;
+  protected readonly files = this.data.files;
 
-  // Comparado por valor: o resumo do repositório é trocado a cada atualização
-  // do grafo, e isso não pode recarregar (e esvaziar) o painel do mesmo commit.
-  private readonly params = computed(
-    () => {
-      const repo = this.store.repo();
-      const commit = this.store.selectedCommit();
-      return repo && commit ? { repo: repo.id, commit } : undefined;
-    },
-    { equal: (a, b) => a?.repo === b?.repo && a?.commit === b?.commit },
-  );
-
-  protected readonly details = resource({
-    params: () => this.params(),
-    loader: ({ params }) => this.ipc.call('commit_details', params),
+  /** Primeira linha da mensagem e o resto. */
+  protected readonly message = computed(() => {
+    const msg = this.details.value()?.message.trim() ?? '';
+    const cut = msg.indexOf('\n');
+    return cut < 0
+      ? { title: msg, body: '' }
+      : { title: msg.slice(0, cut), body: msg.slice(cut + 1).trim() };
   });
 
-  protected readonly files = resource({
-    params: () => this.params(),
-    loader: async ({ params }) => {
-      const files = await this.ipc.call('commit_diff', params);
-      this.selectedFile.set(files[0]?.path);
-      return files;
-    },
+  /** Commit na página do provedor (GitHub), se o repositório estiver lá. */
+  protected readonly webUrl = computed(() => {
+    const forge = this.store.forge();
+    const id = this.details.value()?.id;
+    return forge && id ? `${forge.web_url}/commit/${id}` : undefined;
   });
 
-  protected readonly fileDiff = computed(() =>
-    this.files.value()?.find((f) => f.path === this.selectedFile()),
-  );
+  protected openWeb(): void {
+    const url = this.webUrl();
+    if (url) void openUrl(url);
+  }
+
+  protected kindOf(diff: FileDiff): string {
+    if (diff.old_path && diff.old_path !== diff.path) return 'renamed';
+    const first = diff.hunks[0];
+    if (first?.header.startsWith('@@ -0,0 ')) return 'added';
+    if (first && / \+0,0 @@/.test(first.header)) return 'deleted';
+    return 'modified';
+  }
+
+  protected kindLetter(kind: string): string {
+    return { added: 'A', deleted: 'D', renamed: 'R' }[kind] ?? 'M';
+  }
+
+  protected fileName(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1);
+  }
+
+  protected dirName(path: string): string {
+    const cut = path.lastIndexOf('/');
+    return cut < 0 ? '' : path.slice(0, cut);
+  }
 
   protected date(seconds: number | bigint): string {
     return new Date(Number(seconds) * 1000).toLocaleString();
@@ -73,19 +87,9 @@ export class CommitPanel {
     return { repo: repo.id, rev };
   }
 
-  protected async createBranch(): Promise<void> {
-    const r = await this.dialogs.open({
-      title: 'Nova branch a partir deste commit',
-      fields: [{ label: 'Nome da branch', placeholder: 'feature/minha-mudanca' }],
-      checks: [{ label: 'Mudar para a nova branch', value: true }],
-      confirmText: 'Criar',
-    });
-    const name = r?.values[0]?.trim();
-    if (!r || !name) return;
-    const { repo, rev } = this.ctx();
-    await this.store.run(() =>
-      this.ipc.call('create_branch', { repo, name, start: rev, switch: r.checks[0] }),
-    );
+  protected createBranch(): void {
+    const rev = this.store.selectedCommit();
+    if (rev) this.branches.open({ start: rev, startLabel: rev.slice(0, 7) });
   }
 
   protected async createTag(): Promise<void> {
@@ -123,9 +127,9 @@ export class CommitPanel {
 
   protected async checkoutDetached(): Promise<void> {
     const ok = await this.dialogs.confirm(
-      'Fazer checkout deste commit?',
+      'Ir para este commit?',
       'O HEAD fica destacado (fora de qualquer branch). Para guardar commits feitos aqui, crie uma branch depois.',
-      'Checkout',
+      'Ir para o commit',
     );
     if (!ok) return;
     const { repo, rev } = this.ctx();

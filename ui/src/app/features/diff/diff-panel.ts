@@ -1,0 +1,122 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  linkedSignal,
+  resource,
+  signal,
+} from '@angular/core';
+
+import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
+import { IpcService } from '../../core/ipc/ipc.service';
+import { CommitData, lineCounts } from '../../core/repo/commit-data';
+import { RepoStore } from '../../core/repo/repo.store';
+import { DialogService } from '../../core/ui/dialog.service';
+import { DiffView, type HunkRequest } from './diff-view';
+
+const MODE_KEY = 'arauto.diffMode';
+
+/**
+ * Diff embaixo do grafo: do arquivo selecionado no commit ou nas alterações
+ * locais (com stage e descarte por trecho).
+ */
+@Component({
+  selector: 'app-diff-panel',
+  imports: [DiffView],
+  templateUrl: './diff-panel.html',
+  styleUrl: './diff-panel.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class DiffPanel {
+  private readonly ipc = inject(IpcService);
+  private readonly dialogs = inject(DialogService);
+  private readonly commit = inject(CommitData);
+  protected readonly store = inject(RepoStore);
+
+  protected readonly split = signal(localStorage.getItem(MODE_KEY) === 'split');
+
+  /** Id do repositório, sem depender da troca do resumo a cada atualização do grafo. */
+  private readonly openRepoId = computed(() => this.store.repo()?.id);
+
+  private readonly working = resource({
+    params: () => {
+      const repo = this.openRepoId();
+      const sel = this.store.selectedCommit() ? undefined : this.store.selectedChange();
+      // Recarrega quando o status muda (o diff pode ter mudado junto); o
+      // status só é trocado quando muda de fato.
+      this.store.status();
+      return repo !== undefined && sel ? { repo, ...sel } : undefined;
+    },
+    loader: ({ params }) => this.ipc.call('file_diff', params),
+  });
+
+  /** Diff local exibido: enquanto recarrega o mesmo arquivo, mantém o anterior em vez de sumir. */
+  private readonly workingShown = linkedSignal<FileDiff | undefined, FileDiff | undefined>({
+    source: () => (this.working.hasValue() ? this.working.value() : undefined),
+    computation: (value, previous) => {
+      if (value) return value;
+      const sel = this.store.selectedChange();
+      const prev = previous?.value;
+      return this.working.isLoading() && prev && sel?.path === prev.path ? prev : undefined;
+    },
+  });
+
+  protected readonly view = computed(() => {
+    if (this.store.selectedCommit()) {
+      const diff = this.commit.selectedDiff();
+      return diff ? { diff, mode: 'readonly' as const, note: '' } : undefined;
+    }
+    const sel = this.store.selectedChange();
+    const diff = this.workingShown();
+    if (!sel || !diff) return undefined;
+    return {
+      diff,
+      mode: sel.untracked
+        ? ('readonly' as const)
+        : sel.staged
+          ? ('staged' as const)
+          : ('unstaged' as const),
+      note: sel.staged ? 'no stage' : 'fora do stage',
+    };
+  });
+
+  protected readonly counts = computed(() => {
+    const v = this.view();
+    return v ? lineCounts(v.diff) : undefined;
+  });
+
+  protected readonly failed = computed(
+    () => !this.store.selectedCommit() && !!this.store.selectedChange() && !!this.working.error(),
+  );
+
+  protected setSplit(on: boolean): void {
+    this.split.set(on);
+    localStorage.setItem(MODE_KEY, on ? 'split' : 'unified');
+  }
+
+  protected close(): void {
+    if (this.store.selectedCommit()) this.store.selectedCommitFile.set(undefined);
+    else this.store.selectedChange.set(undefined);
+  }
+
+  protected onHunk(req: HunkRequest): void {
+    const sel = this.store.selectedChange();
+    const repo = this.openRepoId();
+    if (!sel || repo === undefined) return;
+    void (async () => {
+      if (
+        req.action === 'discard' &&
+        !(await this.dialogs.confirm(
+          'Descartar trecho?',
+          'As linhas deste trecho voltam ao estado do stage. Isso não pode ser desfeito.',
+          'Descartar',
+          true,
+        ))
+      ) {
+        return;
+      }
+      await this.store.run(() => this.ipc.call('apply_hunk', { repo, path: sel.path, ...req }));
+    })();
+  }
+}

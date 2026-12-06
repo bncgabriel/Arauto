@@ -1,0 +1,170 @@
+<div class="modal-backdrop" aria-hidden="true" (click)="cancel()"></div>
+<div class="modal account" role="dialog" aria-modal="true" aria-labelledby="account-title">
+  <div class="modal-head bordered">
+    <h1 id="account-title">Adicionar conta</h1>
+    <button type="button" class="modal-close" aria-label="Fechar" (click)="cancel()">✕</button>
+  </div>
+
+  <div class="split">
+    <div class="steps">
+      <fieldset>
+        <legend>1. Onde está sua conta</legend>
+        <div class="options three">
+          <label class="option" [class.on]="hosting() === 'cloud'"
+            ><input
+              type="radio"
+              name="host"
+              [checked]="hosting() === 'cloud'"
+              (change)="setHosting('cloud')" /><app-provider kind="github"
+          /></label>
+          <label class="option disabled" title="Em breve"
+            ><input type="radio" name="host" disabled /><app-provider kind="gitlab" />
+            <span class="soon">em breve</span></label
+          >
+          <label class="option" [class.on]="hosting() === 'server'"
+            ><input
+              type="radio"
+              name="host"
+              [checked]="hosting() === 'server'"
+              (change)="setHosting('server')"
+            />Self-Hosted ou Dedicated</label
+          >
+        </div>
+      </fieldset>
+
+      @if (hosting() === 'server') {
+        <fieldset>
+          <legend>2. Qual você usa</legend>
+          <div class="options two">
+            <label class="option on"
+              ><input type="radio" name="server" checked /><app-provider kind="github-server"
+            /></label>
+            <label class="option disabled" title="Em breve"
+              ><input type="radio" name="server" disabled /><app-provider kind="gitlab-server" />
+              <span class="soon">em breve</span></label
+            >
+          </div>
+          <input
+            class="text-input mono"
+            type="url"
+            aria-label="Endereço da instância"
+            placeholder="https://github.suaempresa.com"
+            [value]="serverUrl()"
+            (input)="serverUrl.set($any($event.target).value)"
+          />
+        </fieldset>
+      }
+
+      <fieldset>
+        <legend>{{ hosting() === 'server' ? 3 : 2 }}. Como entrar</legend>
+        <label
+          class="option tall"
+          [class.on]="method() === 'browser'"
+          [class.disabled]="!browserAvailable()"
+        >
+          <input
+            type="radio"
+            name="login"
+            [checked]="method() === 'browser'"
+            [disabled]="!browserAvailable()"
+            (change)="setMethod('browser')"
+          />
+          <span class="option-text">
+            <span
+              >Entrar pelo navegador
+              @if (browserAvailable()) {
+                <span class="recommended">recomendado</span>
+              }
+            </span>
+            <span class="muted small">
+              @if (browserAvailable()) {
+                Você confirma um código na página do GitHub. Sem token para criar.
+              } @else if (hosting() === 'server') {
+                Por enquanto só no GitHub (github.com).
+              } @else {
+                Ainda não disponível nesta versão: falta registrar o Arauto no GitHub.
+              }
+            </span>
+          </span>
+        </label>
+        <label class="option tall" [class.on]="method() === 'token'">
+          <input
+            type="radio"
+            name="login"
+            [checked]="method() === 'token'"
+            (change)="setMethod('token')"
+          />
+          <span class="option-text">
+            <span>Token de acesso pessoal</span>
+            <span class="muted small"
+              >Para instâncias corporativas ou sem login pelo navegador</span
+            >
+          </span>
+        </label>
+      </fieldset>
+    </div>
+
+    <div class="side" aria-live="polite">
+      @if (method() === 'browser') {
+        @if (code(); as c) {
+          <span class="muted small">Digite este código na página que abriu</span>
+          <div class="code mono">{{ c.user_code }}</div>
+          <div class="buttons">
+            <button type="button" (click)="copy()">
+              {{ copied() ? 'Copiado' : 'Copiar código' }}
+            </button>
+            <button type="button" class="primary" (click)="openBrowser()">Abrir navegador</button>
+          </div>
+          @if (waiting()) {
+            <div class="status" role="status">
+              <span class="spinner" aria-hidden="true"></span>Aguardando autorização…
+            </div>
+          }
+          <span class="faint small">
+            O código expira em {{ minutes() }} min. O acesso fica guardado no cofre de senhas do
+            sistema.
+          </span>
+        } @else {
+          <p class="lead">
+            O Arauto abre a página do GitHub e mostra um código. Você confirma lá e volta: pronto.
+          </p>
+          <button type="button" class="primary big" (click)="startBrowser()">
+            Entrar pelo navegador
+          </button>
+        }
+      } @else {
+        <label class="field token">
+          Token de acesso pessoal
+          <input
+            type="password"
+            class="mono"
+            placeholder="ghp_… ou github_pat_…"
+            autocomplete="off"
+            [value]="token()"
+            (input)="token.set($any($event.target).value)"
+            (keydown.enter)="connectToken()"
+          />
+        </label>
+        <button type="button" class="link" [disabled]="!host()" (click)="openTokenPage()">
+          Criar um token no GitHub (escopos repo e read:org)
+        </button>
+        <button
+          type="button"
+          class="primary big"
+          [disabled]="!host() || !token().trim()"
+          (click)="connectToken()"
+        >
+          Conectar
+        </button>
+        <span class="faint small">O token fica guardado no cofre de senhas do sistema.</span>
+      }
+      @if (error(); as e) {
+        <span class="danger-text small">{{ e }}</span>
+      }
+    </div>
+  </div>
+
+  <div class="modal-foot">
+    <button type="button" (click)="cancel()">Cancelar</button>
+  </div>
+</div>

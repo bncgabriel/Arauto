@@ -1,0 +1,101 @@
+<div class="page">
+  <header class="welcome">
+    <h1>Bem-vindo ao Arauto</h1>
+    @if (info(); as i) {
+      @if (i.git_version) {
+        <span class="muted">
+          Git {{ i.git_version }} encontrado{{ i.git_path ? ' em ' + i.git_path : '' }} · tudo
+          pronto para começar
+        </span>
+      } @else if (i.git_error) {
+        <span class="danger-text">{{ i.git_error.message }}</span>
+      }
+    }
+  </header>
+
+  <div class="cards">
+    <button type="button" class="card" (click)="openRepo.emit()">
+      <span class="card-title">Abrir repositório</span>
+      <span class="card-text">Uma pasta com Git na sua máquina</span>
+      <kbd>Ctrl O</kbd>
+    </button>
+    <button type="button" class="card" (click)="cloneRepo.emit()">
+      <span class="card-title">Clonar</span>
+      <span class="card-text">Do GitHub ou de uma URL</span>
+      <kbd>Ctrl Shift O</kbd>
+    </button>
+    <button type="button" class="card" (click)="initRepo.emit()">
+      <span class="card-title">Novo repositório</span>
+      <span class="card-text">git init numa pasta nova ou existente</span>
+      <kbd>Ctrl Alt N</kbd>
+    </button>
+  </div>
+
+  <div class="columns">
+    <section class="recent" aria-label="Recentes">
+      <h2 class="section-label">Recentes</h2>
+      @for (r of store.recent(); track r.path) {
+        <div class="recent-row">
+          <button type="button" class="recent-open" (click)="store.open(r.path)" [title]="r.path">
+            <span class="dot" [style.background]="lane(r.name)" aria-hidden="true"></span>
+            <span class="recent-text">
+              <span class="recent-name">{{ r.name }}</span>
+              <span class="recent-path"
+                >{{ short(r.path) }}
+                @if (r.provider; as p) {
+                  · <app-provider [kind]="p" [size]="11" />
+                }
+              </span>
+            </span>
+            @if (r.openedAt) {
+              <span class="recent-when">{{ when(r.openedAt) }}</span>
+            }
+          </button>
+          <button
+            type="button"
+            class="forget small ghost"
+            [attr.aria-label]="'Remover ' + r.name + ' da lista'"
+            title="Remover da lista"
+            (click)="store.forget(r.path)"
+          >
+            ×
+          </button>
+        </div>
+      } @empty {
+        <p class="empty">Os repositórios que você abrir aparecem aqui.</p>
+      }
+      <label class="reopen">
+        <input
+          type="checkbox"
+          [checked]="settings.value().reopenTabs"
+          (change)="setReopen($any($event.target).checked)"
+        />
+        Reabrir as abas da última sessão ao iniciar
+      </label>
+    </section>
+
+    <section class="connect" aria-label="Conectar contas">
+      <h2>Conecte suas contas</h2>
+      <p>Para clonar seus repositórios e, em breve, ver e criar PRs e issues sem sair do app.</p>
+      @if (accounts.github(); as a) {
+        <div class="connected">
+          <span class="online" aria-hidden="true"></span>
+          <span><app-provider kind="github" /> · {{ a.login }}</span>
+          <button type="button" class="small ghost" (click)="accounts.disconnect('github.com')">
+            Desconectar
+          </button>
+        </div>
+      } @else {
+        <button type="button" class="provider" (click)="accounts.connect('github.com')">
+          <app-provider kind="github" />
+          <span class="faint">ou Self-Hosted</span>
+        </button>
+      }
+      <button type="button" class="provider" disabled title="Em breve">
+        <app-provider kind="gitlab" />
+        <span class="faint">ou Self-Managed</span> <span class="soon">em breve</span>
+      </button>
+      <span class="hint">Dá para pular e conectar depois em Configurações.</span>
+    </section>
+  </div>
+</div>

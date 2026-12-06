@@ -1,0 +1,149 @@
+<div class="modal-backdrop" aria-hidden="true" (click)="closed.emit()"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="clone-title">
+  <div class="modal-head">
+    <h1 id="clone-title">Clonar repositório</h1>
+    <button type="button" class="modal-close" aria-label="Fechar" (click)="closed.emit()">✕</button>
+  </div>
+  <div class="modal-tabs" role="tablist">
+    <button
+      type="button"
+      role="tab"
+      [attr.aria-selected]="tab() === 'accounts'"
+      (click)="tab.set('accounts')"
+    >
+      Das minhas contas
+    </button>
+    <button
+      type="button"
+      role="tab"
+      [attr.aria-selected]="tab() === 'url'"
+      (click)="tab.set('url')"
+    >
+      Por URL
+    </button>
+  </div>
+
+  <div class="modal-body">
+    @if (tab() === 'accounts') {
+      @if (accounts.github()) {
+        <div class="chips">
+          <button type="button" class="chip" aria-pressed="true">
+            <app-provider kind="github" [size]="12" />
+          </button>
+        </div>
+        <input
+          class="text-input"
+          type="text"
+          placeholder="Buscar repositório"
+          aria-label="Buscar repositório"
+          [value]="filter()"
+          (input)="filter.set($any($event.target).value)"
+        />
+        <div class="list" role="listbox" aria-label="Repositórios">
+          @if (repos.isLoading()) {
+            <p class="note">Carregando seus repositórios…</p>
+          } @else if (repos.error()) {
+            <p class="note danger-text">Não foi possível listar os repositórios.</p>
+          }
+          @for (r of shown(); track r.full_name) {
+            <button
+              type="button"
+              role="option"
+              class="option"
+              [attr.aria-selected]="picked()?.full_name === r.full_name"
+              (click)="picked.set(r); customDest.set(undefined)"
+              (dblclick)="picked.set(r); clone()"
+              [title]="r.description ?? r.full_name"
+            >
+              <span class="dot" [style.background]="lane(r.full_name)" aria-hidden="true"></span>
+              <span class="option-text">
+                <span class="option-name">{{ r.full_name }}</span>
+                <span class="option-meta"
+                  ><app-provider kind="github" [size]="11" /> · {{ visibility(r.visibility) }}</span
+                >
+              </span>
+              <span class="option-when">{{ updated(r.updated_at) }}</span>
+            </button>
+          } @empty {
+            @if (repos.hasValue()) {
+              <p class="note">Nenhum repositório encontrado.</p>
+            }
+          }
+        </div>
+      } @else {
+        <div class="connect">
+          <p>Conecte sua conta do GitHub para escolher entre os seus repositórios.</p>
+          <button type="button" class="primary" (click)="accounts.connect('github.com')">
+            Conectar GitHub
+          </button>
+          <span class="muted">Ou use a aba <strong>Por URL</strong>.</span>
+        </div>
+      }
+    } @else {
+      <label class="field">
+        URL do repositório
+        <input
+          type="text"
+          placeholder="https://github.com/usuario/projeto.git ou git@…"
+          [value]="url()"
+          (input)="url.set($any($event.target).value); customDest.set(undefined)"
+          (keydown.enter)="clone()"
+        />
+      </label>
+    }
+
+    <label class="field">
+      Pasta de destino
+      <span class="row">
+        <input
+          class="mono"
+          type="text"
+          [value]="dest()"
+          (input)="customDest.set($any($event.target).value)"
+        />
+        <button type="button" class="pick" (click)="choose()">Escolher…</button>
+      </span>
+    </label>
+
+    <div class="options">
+      <label class="check"
+        ><input
+          type="checkbox"
+          [checked]="submodules()"
+          (change)="submodules.set($any($event.target).checked)"
+        />Incluir submódulos</label
+      >
+      <label class="check"
+        ><input
+          type="checkbox"
+          [checked]="shallow()"
+          (change)="shallow.set($any($event.target).checked)"
+        />Clone raso (só o último commit)</label
+      >
+    </div>
+
+    @if (tab() === 'accounts' && accounts.github()) {
+      <span class="protocol">
+        Protocolo: {{ ssh() ? 'SSH, com a sua chave' : 'HTTPS com o token da conta' }} ·
+        <button type="button" class="link" (click)="ssh.set(!ssh())">
+          {{ ssh() ? 'usar HTTPS' : 'usar SSH' }}
+        </button>
+      </span>
+    }
+  </div>
+
+  <div class="modal-foot">
+    @if (working()) {
+      <span class="progress muted">Clonando… o progresso aparece na barra de status.</span>
+    }
+    <button type="button" (click)="closed.emit()">Cancelar</button>
+    <button
+      type="button"
+      class="primary"
+      [disabled]="!source() || !dest().trim() || working()"
+      (click)="clone()"
+    >
+      Clonar
+    </button>
+  </div>
+</div>

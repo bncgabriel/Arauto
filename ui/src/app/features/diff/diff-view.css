@@ -1,32 +1,32 @@
 :host {
   display: block;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .note {
-  padding: 12px;
+  margin: 0;
+  padding: 16px;
   color: var(--text-muted);
 }
 
-.hunk {
-  margin-bottom: 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
+.hunk + .hunk {
+  border-top: 1px solid var(--border);
 }
 
 .hunk header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
-  background: var(--surface-raised);
+  height: 32px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--row-border);
 }
 
 .hunk-header {
   flex: 1;
   overflow: hidden;
   color: var(--text-muted);
+  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -34,38 +34,87 @@
 table {
   width: 100%;
   border-collapse: collapse;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
+  line-height: 22px;
+}
+
+table.split {
+  table-layout: fixed;
 }
 
 td {
-  padding: 0 6px;
+  padding: 0 8px;
   vertical-align: top;
+  color: var(--text-soft);
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 .no {
-  width: 1%;
-  color: var(--text-muted);
+  width: 44px;
+  padding: 0 12px 0 0;
+  color: var(--text-faint);
   text-align: right;
   user-select: none;
   white-space: nowrap;
 }
 
+table:not(.split) .no {
+  width: 1%;
+  min-width: 36px;
+  padding-left: 8px;
+}
+
 .sign {
   width: 1%;
+  padding: 0 4px;
   user-select: none;
 }
 
-tr.add {
+.split .no {
+  width: 48px;
+}
+
+.divider {
+  border-left: 1px solid var(--border);
+}
+
+tr.add,
+td.add {
   background: var(--diff-add);
 }
 
-tr.del {
+tr.add td.text,
+td.text.add {
+  color: var(--diff-add-text);
+}
+
+tr.add .no,
+td.no.add {
+  color: var(--success);
+}
+
+tr.del,
+td.del {
   background: var(--diff-del);
 }
 
-tr.no_newline .text {
+tr.del td.text,
+td.text.del {
+  color: var(--diff-del-text);
+}
+
+tr.del .no,
+td.no.del {
+  color: var(--danger);
+}
+
+td.empty {
+  background: var(--diff-empty);
+}
+
+tr.no_newline .text,
+td.no_newline {
   color: var(--text-muted);
   font-style: italic;
 }

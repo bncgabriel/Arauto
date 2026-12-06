@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 10;
-  background: rgb(0 0 0 / 0.35);
+  background: rgb(3 5 8 / 0.6);
 }
 
 .dialog {
@@ -12,16 +12,18 @@
   z-index: 11;
   width: min(480px, calc(100vw - 32px));
   transform: translateX(-50%);
+  box-sizing: border-box;
   padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.25);
+  border: 1px solid #2c3442;
+  border-radius: 14px;
+  background: #141921;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
 }
 
 h2 {
   margin: 0 0 8px;
-  font-size: 16px;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .message {
@@ -43,11 +45,11 @@ label.check {
   gap: 8px;
 }
 
-input[type='text'],
+input:not([type='checkbox']),
 textarea {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -71,7 +73,8 @@ textarea {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--lane-0);
+  height: auto;
+  color: var(--accent-text);
   font: inherit;
   text-align: left;
   text-decoration: underline;

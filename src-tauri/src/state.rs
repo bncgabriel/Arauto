@@ -20,6 +20,12 @@ pub struct AppInfo {
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git_version: Option<String>,
+    /// Onde o `git` foi encontrado.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_path: Option<String>,
+    /// O login pelo navegador no GitHub está disponível nesta versão.
+    pub github_browser_login: bool,
     /// Problema com o `git` do sistema, com a ação sugerida.
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,7 +37,12 @@ pub(crate) fn build_app_info(git: &Result<GitCli, AppError>) -> AppInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         min_git_version: MIN_GIT_VERSION.to_string(),
         git_version: git.as_ref().ok().map(|g| g.version().to_string()),
+        git_path: git
+            .as_ref()
+            .ok()
+            .map(|g| g.program_path().to_string_lossy().into_owned()),
         git_error: git.as_ref().err().cloned(),
+        github_browser_login: !arauto_forge::GITHUB_CLIENT_ID.is_empty(),
     }
 }
 

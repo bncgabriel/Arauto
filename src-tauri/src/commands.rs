@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
-use arauto_forge::{ForgeAccount, ForgeRepo, GitHub, parse_remote};
+use arauto_forge::{
+    AccountRepo, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES,
+    GitHub, Poll, login_http_client, parse_remote,
+};
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
 use arauto_git::ops::{self, ResetMode, StashAction};
@@ -78,6 +81,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_account,
         forge_login,
         forge_logout,
+        forge_repos,
+        forge_device_start,
+        forge_device_wait,
+        forge_device_cancel,
     ]
 }
 
@@ -209,15 +216,21 @@ async fn repo_clone(
     state: State<'_, AppState>,
     url: String,
     dest: String,
+    submodules: Option<bool>,
+    shallow: Option<bool>,
 ) -> Result<RepoSummary> {
     let git = state.git()?;
     let target = user_path(&dest);
     let t = target.clone();
+    let opts = ops::CloneOptions {
+        submodules: submodules.unwrap_or(false),
+        shallow: shallow.unwrap_or(false),
+    };
     let (_, handle) = state.jobs.submit(
         dest,
         JobKind::Write,
         "Clonar repositório",
-        move |ctx| async move { ops::clone(&git, &url, &t, &ctx).await },
+        move |ctx| async move { ops::clone(&git, &url, &t, opts, &ctx).await },
     );
     handle.await.map_err(internal)??;
     let session = load_session(target, None).await?;
@@ -629,6 +642,78 @@ async fn forge_login(host: String, token: String) -> Result<ForgeAccount> {
     };
     vault(move || crate::secrets::save(&host, &stored)).await?;
     Ok(account)
+}
+
+/// Login pelo navegador em andamento (um por vez). O número da geração
+/// cancela a espera antiga quando outro login começa ou é cancelado.
+static DEVICE_LOGIN: std::sync::Mutex<Option<(u64, DeviceFlow)>> = std::sync::Mutex::new(None);
+static DEVICE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Começa o login pelo navegador no GitHub.com: devolve o código a mostrar.
+#[tauri::command]
+async fn forge_device_start() -> Result<DeviceCode> {
+    let http = login_http_client()?;
+    let flow =
+        DeviceFlow::start(&http, "https://github.com", GITHUB_CLIENT_ID, GITHUB_SCOPES).await?;
+    let code = flow.code.clone();
+    let generation = DEVICE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    *DEVICE_LOGIN.lock().map_err(internal)? = Some((generation, flow));
+    Ok(code)
+}
+
+/// Espera a confirmação no navegador; com o token, guarda a conta no cofre.
+#[tauri::command]
+async fn forge_device_wait() -> Result<ForgeAccount> {
+    let (generation, mut flow) = DEVICE_LOGIN
+        .lock()
+        .map_err(internal)?
+        .clone()
+        .ok_or_else(|| AppError::new(ErrorCode::Auth, "Nenhum login em andamento"))?;
+    let http = login_http_client()?;
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(flow.code.expires_in.into());
+    let cancelled = || DEVICE_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation;
+    loop {
+        tokio::time::sleep(flow.interval()).await;
+        if cancelled() {
+            return Err(AppError::new(ErrorCode::Cancelled, "Login cancelado"));
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(AppError::new(ErrorCode::Auth, "O código expirou")
+                .with_action("Comece o login de novo"));
+        }
+        if let Poll::Token(token) = flow.poll(&http).await? {
+            *DEVICE_LOGIN.lock().map_err(internal)? = None;
+            let account = GitHub::new("github.com", &token)?.user().await?;
+            let stored = crate::secrets::StoredAccount {
+                login: account.login.clone(),
+                token,
+            };
+            vault(move || crate::secrets::save("github.com", &stored)).await?;
+            return Ok(account);
+        }
+    }
+}
+
+#[tauri::command]
+fn forge_device_cancel() {
+    DEVICE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut login) = DEVICE_LOGIN.lock() {
+        *login = None;
+    }
+}
+
+/// Repositórios da conta conectada ao host, para clonar.
+#[tauri::command]
+async fn forge_repos(host: String) -> Result<Vec<AccountRepo>> {
+    let h = host.clone();
+    let stored = vault(move || crate::secrets::load(&h))
+        .await?
+        .ok_or_else(|| {
+            AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
+                .with_action("Conecte a conta do GitHub")
+        })?;
+    GitHub::new(&host, &stored.token)?.repos().await
 }
 
 #[tauri::command]

@@ -12,13 +12,14 @@
   "app": {
     "windows": [
       {
-        "title": "Arauto for Git",
+        "title": "Arauto",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
         "minHeight": 560,
         "resizable": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "decorations": false
       }
     ],
     "security": {

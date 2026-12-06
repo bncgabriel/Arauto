@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type { ErrorCode } from '../ipc/bindings/ErrorCode';
 import type { ForgeAccount } from '../ipc/bindings/ForgeAccount';
@@ -6,15 +6,38 @@ import type { ForgeRepo } from '../ipc/bindings/ForgeRepo';
 import type { RepoStatus } from '../ipc/bindings/RepoStatus';
 import type { RepoSummary } from '../ipc/bindings/RepoSummary';
 import { IpcError, IpcService } from '../ipc/ipc.service';
+import { type ProviderKind, asProviderKind, githubKind } from '../ui/provider';
 
 const RECENT_KEY = 'arauto.recentRepos';
+const SESSION_KEY = 'arauto.session';
 const MAX_RECENT = 10;
+
+/** Repositório aberto recentemente. */
+export interface RecentRepo {
+  path: string;
+  name: string;
+  /** Quando foi aberto pela última vez (ms desde 1970). */
+  openedAt: number;
+  provider?: ProviderKind;
+}
 
 /** Arquivo selecionado no painel de alterações. */
 export interface SelectedChange {
   path: string;
   staged: boolean;
   untracked: boolean;
+}
+
+/** Aba de repositório aberta nesta sessão. */
+export interface RepoTab {
+  path: string;
+  name: string;
+  /** Provedor detectado pelos remotos (ex.: GitHub), se já conhecido. */
+  provider?: ProviderKind;
+  /** Última situação vista: branch, arquivos alterados e commits para baixar. */
+  branch?: string;
+  changes?: number;
+  behind?: number;
 }
 
 /**
@@ -29,6 +52,10 @@ export class RepoStore {
   readonly status = signal<RepoStatus | undefined>(undefined);
   readonly selectedCommit = signal<string | undefined>(undefined);
   readonly selectedChange = signal<SelectedChange | undefined>(undefined);
+  /** Arquivo do commit selecionado cujo diff aparece embaixo do grafo. */
+  readonly selectedCommitFile = signal<string | undefined>(undefined);
+  /** Abas desta sessão; só uma fica aberta no núcleo por vez. */
+  readonly tabs = signal<RepoTab[]>([]);
   /** Linha do grafo para onde rolar (busca, clique numa branch). */
   readonly jumpTo = signal<{ index: number } | undefined>(undefined);
   /** Incrementado quando o grafo precisa ser recarregado sem trocar de repositório. */
@@ -42,7 +69,7 @@ export class RepoStore {
   readonly forge = signal<ForgeRepo | undefined>(undefined);
   /** Conta conectada ao host de {@link forge}. */
   readonly account = signal<ForgeAccount | undefined>(undefined);
-  readonly recent = signal<string[]>(loadRecent());
+  readonly recent = signal<RecentRepo[]>(loadRecent());
 
   readonly currentBranch = computed(() => this.status()?.working.branch);
   readonly detached = computed(() => {
@@ -52,6 +79,27 @@ export class RepoStore {
   readonly changeCount = computed(() => this.status()?.working.files.length ?? 0);
 
   constructor() {
+    // Guarda nas abas a situação de cada repositório, para quando não estiver aberto.
+    effect(() => {
+      const r = this.repo();
+      const w = this.status()?.working;
+      if (!r || !w) return;
+      untracked(() =>
+        this.tabs.update((list) =>
+          list.map((t) =>
+            t.path === r.path
+              ? { ...t, branch: w.branch, changes: w.files.length, behind: w.behind }
+              : t,
+          ),
+        ),
+      );
+    });
+    // Abas e aba ativa da sessão, para reabrir ao iniciar.
+    effect(() => {
+      const tabs = this.tabs().map((t) => ({ path: t.path, name: t.name }));
+      const active = this.repo()?.path;
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ tabs, active }));
+    });
     if (!this.ipc.available) return;
     const unlisten = this.ipc.on('repo://changed', (ev) => {
       if (ev.repo !== this.repo()?.id) return;
@@ -90,8 +138,14 @@ export class RepoStore {
     await this.adopt(() => this.ipc.call('repo_init', { path }));
   }
 
-  async clone(url: string, dest: string): Promise<void> {
-    await this.adopt(() => this.ipc.call('repo_clone', { url, dest }));
+  /** Clona e abre. Devolve se deu certo. */
+  async clone(
+    url: string,
+    dest: string,
+    opts: { submodules?: boolean; shallow?: boolean } = {},
+  ): Promise<boolean> {
+    await this.adopt(() => this.ipc.call('repo_clone', { url, dest, ...opts }));
+    return !this.error();
   }
 
   close(): void {
@@ -103,6 +157,20 @@ export class RepoStore {
     this.account.set(undefined);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
+    this.selectedCommitFile.set(undefined);
+  }
+
+  /** Fecha a aba; se era a aberta, abre a vizinha ou volta à tela inicial. */
+  async closeTab(path: string): Promise<void> {
+    const list = this.tabs();
+    const i = list.findIndex((t) => t.path === path);
+    if (i < 0) return;
+    const rest = list.filter((t) => t.path !== path);
+    this.tabs.set(rest);
+    if (this.repo()?.path !== path) return;
+    const next = rest[Math.min(i, rest.length - 1)];
+    if (next) await this.open(next.path);
+    else this.close();
   }
 
   async reloadStatus(): Promise<void> {
@@ -169,8 +237,42 @@ export class RepoStore {
     this.repo.set(opened);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
-    this.remember(opened.path);
+    this.selectedCommitFile.set(undefined);
+    this.remember(opened.path, opened.name);
+    if (!this.tabs().some((t) => t.path === opened.path)) {
+      this.tabs.update((t) => [...t, { path: opened.path, name: opened.name }]);
+    }
     await Promise.all([this.reloadStatus(), this.loadForge(opened.id)]);
+    const forge = this.forge();
+    const provider = forge ? githubKind(forge.host) : undefined;
+    this.tabs.update((t) => t.map((x) => (x.path === opened.path ? { ...x, provider } : x)));
+    this.remember(opened.path, opened.name, provider);
+  }
+
+  /**
+   * Abas da sessão anterior: volta a lista e abre a que estava ativa. As
+   * outras só abrem quando clicadas.
+   */
+  async restoreSession(): Promise<void> {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
+      if (!raw || typeof raw !== 'object') return;
+      const { tabs, active } = raw as { tabs?: unknown; active?: unknown };
+      if (!Array.isArray(tabs)) return;
+      const list = tabs.filter(
+        (t): t is RepoTab => !!t && typeof t.path === 'string' && typeof t.name === 'string',
+      );
+      if (!list.length) return;
+      this.tabs.set(list.map((t) => ({ path: t.path, name: t.name })));
+      const first = list.find((t) => t.path === active) ?? list[0];
+      await this.open(first.path);
+      // Não abriu (pasta apagada, movida): tira da lista.
+      if (this.repo()?.path !== first.path) {
+        this.tabs.update((t) => t.filter((x) => x.path !== first.path));
+      }
+    } catch {
+      // Sessão corrompida: começa do zero.
+    }
   }
 
   /** Detecta o GitHub pelos remotos e lê a conta guardada (sem rede). */
@@ -189,23 +291,48 @@ export class RepoStore {
     }
   }
 
-  private remember(path: string): void {
-    const list = [path, ...this.recent().filter((p) => p !== path)].slice(0, MAX_RECENT);
+  private remember(path: string, name: string, provider?: ProviderKind): void {
+    const previous = this.recent().find((r) => r.path === path);
+    const entry: RecentRepo = {
+      path,
+      name,
+      openedAt: Date.now(),
+      provider: provider ?? previous?.provider,
+    };
+    const list = [entry, ...this.recent().filter((r) => r.path !== path)].slice(0, MAX_RECENT);
     this.recent.set(list);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   }
 
   forget(path: string): void {
-    const list = this.recent().filter((p) => p !== path);
+    const list = this.recent().filter((r) => r.path !== path);
     this.recent.set(list);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   }
 }
 
-function loadRecent(): string[] {
+function loadRecent(): RecentRepo[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
-    return Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : [];
+    if (!Array.isArray(v)) return [];
+    return v.flatMap((item: unknown): RecentRepo[] => {
+      // Versões antigas guardavam só o caminho.
+      if (typeof item === 'string') {
+        return [{ path: item, name: item.split(/[\\/]/).pop() || item, openedAt: 0 }];
+      }
+      if (item && typeof item === 'object' && typeof (item as RecentRepo).path === 'string') {
+        const r = item as RecentRepo;
+        return [
+          {
+            ...r,
+            name: r.name || r.path,
+            openedAt: Number(r.openedAt) || 0,
+            provider: asProviderKind(r.provider),
+          },
+        ];
+      }
+      return [];
+    });
   } catch {
     return [];
   }

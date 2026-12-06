@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  output,
+  signal,
+} from '@angular/core';
 
 import type { RefInfo } from '../../core/ipc/bindings/RefInfo';
 import type { StashAction } from '../../core/ipc/bindings/StashAction';
@@ -7,14 +14,21 @@ import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
+import { ProviderBadge, githubKind } from '../../core/ui/provider';
 
 @Component({
   selector: 'app-sidebar',
   templateUrl: './sidebar.html',
   styleUrl: './sidebar.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
+  host: {
+    '(document:click)': 'menu.set(undefined)',
+    '(document:keydown.escape)': 'menu.set(undefined)',
+  },
 })
 export class Sidebar {
+  protected readonly githubKind = githubKind;
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
@@ -26,6 +40,29 @@ export class Sidebar {
   protected readonly tags = computed(() => this.refs().filter((r) => r.kind === 'tag'));
   protected readonly stashes = computed(() => this.store.status()?.stashes ?? []);
 
+  /** Ref (nome completo) com o menu de ações aberto. */
+  protected readonly menu = signal<string | undefined>(undefined);
+  /** Pede à janela para conectar ou desconectar a conta do GitHub. */
+  readonly connect = output();
+  readonly disconnect = output();
+
+  protected toggleMenu(event: Event, ref: string): void {
+    event.stopPropagation();
+    event.preventDefault();
+    this.menu.update((m) => (m === ref ? undefined : ref));
+  }
+
+  /** Cor estável por nome, para a bolinha da branch. */
+  protected dot(name: string): string {
+    let h = 0;
+    for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    return `var(--lane-${Math.abs(h) % 8})`;
+  }
+
+  protected showWip(): void {
+    this.store.selectedCommit.set(undefined);
+  }
+
   private id(): number {
     const r = this.store.repo();
     if (!r) throw new Error('nenhum repositório aberto');
@@ -36,7 +73,7 @@ export class Sidebar {
     void this.store.reveal(ref.target);
   }
 
-  protected checkout(ref: RefInfo): void {
+  protected switchTo(ref: RefInfo): void {
     const repo = this.id();
     void this.store.run(() =>
       ref.kind === 'remote'
@@ -146,13 +183,5 @@ export class Sidebar {
     await this.store.run(() =>
       this.ipc.call('stash_action', { repo: this.id(), index: s.index, action }),
     );
-  }
-
-  protected track(r: RefInfo): string {
-    if (r.upstream_gone) return 'upstream apagado';
-    const parts = [];
-    if (r.ahead) parts.push(`↑${r.ahead}`);
-    if (r.behind) parts.push(`↓${r.behind}`);
-    return parts.join(' ');
   }
 }
