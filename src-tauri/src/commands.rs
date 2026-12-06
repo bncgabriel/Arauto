@@ -8,8 +8,10 @@ use std::sync::Arc;
 
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
 use arauto_forge::{
-    AccountRepo, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES,
-    GitHub, Issue, IssueOptions, IssueState, NewIssue, Poll, login_http_client, parse_remote,
+    AccountRepo, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo,
+    GITHUB_CLIENT_ID, GITHUB_SCOPES, GitHub, Issue, IssueOptions, IssueState, Label, MergeMethod,
+    Milestone, NewIssue, NewPull, Poll, PrComment, PrCommit, PrReview, PullRequest, ReviewEvent,
+    login_http_client, parse_remote,
 };
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
@@ -89,6 +91,15 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_issue_options,
         forge_issue_assign,
         forge_issue_create,
+        forge_pulls,
+        forge_pull,
+        forge_pull_options,
+        forge_pull_compare,
+        forge_pull_create,
+        forge_pull_comment,
+        forge_pull_review,
+        forge_pull_merge,
+        fetch_pull,
     ]
 }
 
@@ -497,6 +508,9 @@ write_cmd!(delete_tag, "Apagar tag", (name: String), |git, root| ops::delete_tag
 net_cmd!(fetch, "Fetch", (), |git, root, ctx| ops::fetch(
     &git, &root, &ctx
 ));
+net_cmd!(fetch_pull, "Baixar pull request", (remote: String, number: u32), |git, root, ctx| async move {
+    ops::fetch_pull(&git, &root, &remote, number, &ctx).await.map(drop)
+});
 net_cmd!(pull, "Pull", (), |git, root, ctx| ops::pull(
     &git, &root, &ctx
 ));
@@ -785,6 +799,189 @@ async fn forge_issue_create(
 ) -> Result<Issue> {
     let (gh, f, _) = repo_github(&state, repo).await?;
     gh.create_issue(&f.owner, &f.name, &issue).await
+}
+
+#[tauri::command]
+async fn forge_pulls(
+    state: State<'_, AppState>,
+    repo: u32,
+    pr_state: IssueState,
+) -> Result<Vec<PullRequest>> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.pulls(&f.owner, &f.name, pr_state).await
+}
+
+/// Detalhe do pull request, com os arquivos no formato de diff do app.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct PullView {
+    pub pr: PullRequest,
+    pub body: String,
+    pub head_sha: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<bool>,
+    pub mergeable_state: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub labels: Vec<Label>,
+    pub assignees: Vec<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<Milestone>,
+    pub requested_reviewers: Vec<String>,
+    pub reviews: Vec<PrReview>,
+    pub comments: Vec<PrComment>,
+    pub commits: Vec<PrCommit>,
+    pub checks: Vec<Check>,
+    pub files: Vec<FileDiff>,
+}
+
+/// O patch de um arquivo do GitHub (só os hunks) vira um `FileDiff`.
+fn pr_file_diff(f: arauto_forge::PrFile) -> Option<FileDiff> {
+    let old = f.previous_filename.as_deref().unwrap_or(&f.filename);
+    let text = format!(
+        "diff --git a/{old} b/{new}\n--- a/{old}\n+++ b/{new}\n{patch}\n",
+        new = f.filename,
+        patch = f.patch.as_deref().unwrap_or_default()
+    );
+    let mut diff = diff::parse(&text).pop()?;
+    diff.path = f.filename.clone();
+    diff.old_path = f.previous_filename.filter(|p| *p != f.filename);
+    // Sem patch: binário ou grande demais para a API mandar.
+    if f.patch.is_none() {
+        diff.binary = f.status != "removed";
+    }
+    Some(diff)
+}
+
+#[tauri::command]
+async fn forge_pull(state: State<'_, AppState>, repo: u32, number: u32) -> Result<PullView> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    let d = gh.pull(&f.owner, &f.name, number).await?;
+    Ok(PullView {
+        pr: d.pr,
+        body: d.body,
+        head_sha: d.head_sha,
+        mergeable: d.mergeable,
+        mergeable_state: d.mergeable_state,
+        additions: d.additions,
+        deletions: d.deletions,
+        labels: d.labels,
+        assignees: d.assignees,
+        milestone: d.milestone,
+        requested_reviewers: d.requested_reviewers,
+        reviews: d.reviews,
+        comments: d.comments,
+        commits: d.commits,
+        checks: d.checks,
+        files: d.files.into_iter().filter_map(pr_file_diff).collect(),
+    })
+}
+
+/// O que o formulário de PR oferece: labels, milestones, pessoas e o modelo
+/// de descrição do repositório, se houver.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct PullOptions {
+    pub labels: Vec<Label>,
+    pub milestones: Vec<Milestone>,
+    pub people: Vec<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// Remoto e branch padrão do repositório no provedor.
+    pub remote: String,
+}
+
+const PR_TEMPLATES: &[&str] = &[
+    ".github/pull_request_template.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    "pull_request_template.md",
+    "PULL_REQUEST_TEMPLATE.md",
+    "docs/pull_request_template.md",
+];
+
+#[tauri::command]
+async fn forge_pull_options(state: State<'_, AppState>, repo: u32) -> Result<PullOptions> {
+    let root = state.session(repo)?.path().to_owned();
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (options, people) = tokio::join!(
+        gh.issue_options(&f.owner, &f.name),
+        gh.collaborators(&f.owner, &f.name)
+    );
+    let options = options?;
+    let template = PR_TEMPLATES
+        .iter()
+        .find_map(|p| std::fs::read_to_string(root.join(p)).ok())
+        .filter(|t| !t.trim().is_empty() && t.len() < 64 * 1024);
+    Ok(PullOptions {
+        labels: options.labels,
+        milestones: options.milestones,
+        // Sem permissão para listar colaboradores (repo de terceiros), segue sem.
+        people: people
+            .map(|p| p.into_iter().map(|c| c.login).collect())
+            .unwrap_or_default(),
+        template,
+        remote: f.remote,
+    })
+}
+
+#[tauri::command]
+async fn forge_pull_compare(
+    state: State<'_, AppState>,
+    repo: u32,
+    base: String,
+    head: String,
+) -> Result<Comparison> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.compare(&f.owner, &f.name, &base, &head).await
+}
+
+#[tauri::command]
+async fn forge_pull_create(
+    state: State<'_, AppState>,
+    repo: u32,
+    pull: NewPull,
+) -> Result<CreatedPull> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.create_pull(&f.owner, &f.name, &pull).await
+}
+
+#[tauri::command]
+async fn forge_pull_comment(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+    body: String,
+) -> Result<()> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.comment(&f.owner, &f.name, number, &body).await
+}
+
+#[tauri::command]
+async fn forge_pull_review(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+    event: ReviewEvent,
+    body: String,
+) -> Result<()> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.review(&f.owner, &f.name, number, event, &body).await
+}
+
+#[tauri::command]
+async fn forge_pull_merge(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+    method: MergeMethod,
+    delete_branch: Option<String>,
+) -> Result<()> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.merge(&f.owner, &f.name, number, method, delete_branch.as_deref())
+        .await
 }
 
 #[tauri::command]

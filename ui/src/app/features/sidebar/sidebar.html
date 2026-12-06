@@ -23,6 +23,14 @@
       <button
         type="button"
         class="wip"
+        [class.active]="store.view() === 'pulls' || store.view() === 'new-pull'"
+        (click)="store.view.set('pulls')"
+      >
+        <span>Pull requests</span>
+      </button>
+      <button
+        type="button"
+        class="wip"
         [class.active]="store.view() === 'issues' || store.view() === 'new-issue'"
         (click)="store.view.set('issues')"
       >

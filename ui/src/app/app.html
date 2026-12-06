@@ -350,7 +350,7 @@
           class="action wide"
           (click)="openPr()"
           [disabled]="!canOpenPr()"
-          title="Criar pull request da branch atual no GitHub"
+          title="Criar pull request da branch atual"
         >
           <svg
             width="16"
@@ -473,6 +473,12 @@
         }
         @case ('new-issue') {
           <app-new-issue class="page-span" />
+        }
+        @case ('pulls') {
+          <app-pulls-page class="page-span" (connect)="connectGitHub()" />
+        }
+        @case ('new-pull') {
+          <app-new-pull class="page-span" />
         }
         @default {
           <section class="center">

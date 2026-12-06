@@ -10,7 +10,6 @@ import {
 } from '@angular/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
 
 import type { PendingOp } from './core/ipc/bindings/PendingOp';
 import { IpcService } from './core/ipc/ipc.service';
@@ -33,6 +32,8 @@ import { GraphView } from './features/graph/graph-view';
 import { Home } from './features/home/home';
 import { IssuesPage } from './features/issues/issues-page';
 import { NewIssue } from './features/issues/new-issue';
+import { NewPull } from './features/pulls/new-pull';
+import { PullsPage } from './features/pulls/pulls-page';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
@@ -61,6 +62,8 @@ const PENDING_LABEL: Record<PendingOp, string> = {
   imports: [
     IssuesPage,
     NewIssue,
+    PullsPage,
+    NewPull,
     ProviderBadge,
     GraphView,
     Sidebar,
@@ -183,9 +186,19 @@ export class App {
             run: () => this.stash(),
           },
           {
-            label: 'Criar pull request no GitHub',
+            label: 'Criar pull request…',
             disabled: !this.canOpenPr(),
-            run: () => this.openPr(),
+            run: () => void this.openPr(),
+          },
+          {
+            label: 'Ver pull requests',
+            disabled: !forge,
+            run: () => this.store.view.set('pulls'),
+          },
+          {
+            label: 'Ver issues',
+            disabled: !forge,
+            run: () => this.store.view.set('issues'),
           },
           {
             label: this.store.account() ? 'Desconectar GitHub…' : 'Conectar GitHub…',
@@ -339,13 +352,11 @@ export class App {
     return !!this.store.forge() && !!this.store.currentBranch();
   }
 
-  /** Abre a página de criar pull request da branch atual no GitHub. */
-  protected openPr(): void {
-    const forge = this.store.forge();
-    const branch = this.store.currentBranch();
-    if (forge && branch) {
-      void openUrl(`${forge.web_url}/compare/${encodeURIComponent(branch)}?expand=1`);
-    }
+  /** Abre o formulário de pull request da branch atual (conecta a conta antes, se faltar). */
+  protected async openPr(): Promise<void> {
+    if (!this.store.forge() || !this.store.currentBranch()) return;
+    if (!this.store.account() && !(await this.accounts.connect())) return;
+    this.store.view.set('new-pull');
   }
 
   /** Arrasta a divisória entre o grafo e o diff. */

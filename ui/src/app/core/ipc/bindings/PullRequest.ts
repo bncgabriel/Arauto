@@ -20,4 +20,8 @@ same_repo: boolean, draft: boolean, state: PrState, url: string,
 /**
  * ISO 8601, como a API devolve.
  */
-updated_at: string, };
+updated_at: string, 
+/**
+ * Pessoas a quem a revisão foi pedida e ainda não revisaram.
+ */
+requested_reviewers: Array<string>, };

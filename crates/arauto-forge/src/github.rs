@@ -8,7 +8,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    AccountRepo, ForgeAccount, Issue, IssueOptions, IssueState, Label, Milestone, NewIssue,
+    AccountRepo, Check, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue, IssueOptions,
+    IssueState, Label, MergeMethod, Milestone, NewIssue, NewPull, PrComment, PrCommit, PrDetails,
+    PrFile, PrReview, PrState, PullRequest, ReviewEvent,
 };
 
 /// Cliente autenticado com um token. O token nunca aparece em logs nem em erros.
@@ -117,6 +119,212 @@ impl From<ApiMilestone> for Milestone {
             title: m.title,
         }
     }
+}
+
+#[derive(Deserialize)]
+struct ApiBranch {
+    #[serde(rename = "ref")]
+    name: String,
+    sha: String,
+    repo: Option<ApiBranchRepo>,
+}
+
+#[derive(Deserialize)]
+struct ApiBranchRepo {
+    full_name: String,
+}
+
+#[derive(Deserialize)]
+struct ApiPull {
+    number: u32,
+    title: String,
+    body: Option<String>,
+    user: Option<Login>,
+    head: ApiBranch,
+    base: ApiBranch,
+    #[serde(default)]
+    draft: bool,
+    state: String,
+    merged_at: Option<String>,
+    html_url: String,
+    updated_at: String,
+    #[serde(default)]
+    requested_reviewers: Vec<Login>,
+    #[serde(default)]
+    labels: Vec<ApiLabel>,
+    #[serde(default)]
+    assignees: Vec<Login>,
+    milestone: Option<ApiMilestone>,
+    mergeable: Option<bool>,
+    mergeable_state: Option<String>,
+    #[serde(default)]
+    additions: u32,
+    #[serde(default)]
+    deletions: u32,
+}
+
+impl ApiPull {
+    fn summary(&self) -> PullRequest {
+        let state = if self.merged_at.is_some() {
+            PrState::Merged
+        } else if self.state == "open" {
+            PrState::Open
+        } else {
+            PrState::Closed
+        };
+        let same_repo = match (&self.head.repo, &self.base.repo) {
+            (Some(h), Some(b)) => h.full_name == b.full_name,
+            _ => false,
+        };
+        PullRequest {
+            number: self.number,
+            title: self.title.clone(),
+            author: self
+                .user
+                .as_ref()
+                .map(|u| u.login.clone())
+                .unwrap_or_default(),
+            head: self.head.name.clone(),
+            base: self.base.name.clone(),
+            same_repo,
+            draft: self.draft,
+            state,
+            url: self.html_url.clone(),
+            updated_at: self.updated_at.clone(),
+            requested_reviewers: self
+                .requested_reviewers
+                .iter()
+                .map(|r| r.login.clone())
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ApiReview {
+    user: Option<Login>,
+    state: String,
+    #[serde(default)]
+    body: Option<String>,
+    submitted_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiComment {
+    user: Option<Login>,
+    #[serde(default)]
+    body: Option<String>,
+    created_at: String,
+}
+
+#[derive(Deserialize)]
+struct ApiCommit {
+    sha: String,
+    commit: ApiCommitInfo,
+    author: Option<Login>,
+}
+
+#[derive(Deserialize)]
+struct ApiCommitInfo {
+    message: String,
+    author: Option<ApiCommitAuthor>,
+}
+
+#[derive(Deserialize)]
+struct ApiCommitAuthor {
+    name: String,
+}
+
+impl From<ApiCommit> for PrCommit {
+    fn from(c: ApiCommit) -> Self {
+        PrCommit {
+            summary: c
+                .commit
+                .message
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+            author: c
+                .author
+                .map(|a| a.login)
+                .or(c.commit.author.map(|a| a.name))
+                .unwrap_or_default(),
+            sha: c.sha,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ApiFile {
+    filename: String,
+    previous_filename: Option<String>,
+    status: String,
+    patch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiCheckRuns {
+    check_runs: Vec<ApiCheck>,
+}
+
+#[derive(Deserialize)]
+struct ApiCheck {
+    name: String,
+    status: String,
+    conclusion: Option<String>,
+    html_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiCompare {
+    ahead_by: u32,
+    behind_by: u32,
+    #[serde(default)]
+    commits: Vec<ApiCommit>,
+    #[serde(default)]
+    files: Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct CreatePull<'a> {
+    title: &'a str,
+    body: &'a str,
+    head: &'a str,
+    base: &'a str,
+    draft: bool,
+}
+
+#[derive(Serialize)]
+struct IssueMeta<'a> {
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    labels: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    assignees: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    milestone: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct Reviewers<'a> {
+    reviewers: &'a [String],
+}
+
+#[derive(Serialize)]
+struct Body<'a> {
+    body: &'a str,
+}
+
+#[derive(Serialize)]
+struct Review<'a> {
+    event: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    body: &'a str,
+}
+
+#[derive(Serialize)]
+struct Merge {
+    merge_method: &'static str,
 }
 
 #[derive(Serialize)]
@@ -280,6 +488,295 @@ impl GitHub {
         })
     }
 
+    fn repo_path(owner: &str, repo: &str) -> Result<String, AppError> {
+        Ok(format!("/repos/{}/{}", segment(owner)?, segment(repo)?))
+    }
+
+    /// Pull requests do repositório (abertos ou fechados), os mais recentes primeiro.
+    pub async fn pulls(
+        &self,
+        owner: &str,
+        repo: &str,
+        state: IssueState,
+    ) -> Result<Vec<PullRequest>, AppError> {
+        let state = match state {
+            IssueState::Open => "open",
+            IssueState::Closed => "closed",
+        };
+        let path = format!(
+            "{}/pulls?state={state}&per_page=100&sort=updated&direction=desc",
+            Self::repo_path(owner, repo)?
+        );
+        let pulls: Vec<ApiPull> = self.request(Method::GET, &path).await?;
+        Ok(pulls.iter().map(ApiPull::summary).collect())
+    }
+
+    /// Tudo o que a tela de detalhe mostra: conversa, revisões, commits,
+    /// arquivos e checks do último commit.
+    pub async fn pull(&self, owner: &str, repo: &str, number: u32) -> Result<PrDetails, AppError> {
+        let base = Self::repo_path(owner, repo)?;
+        let p: ApiPull = self
+            .request(Method::GET, &format!("{base}/pulls/{number}"))
+            .await?;
+        let reviews_path = format!("{base}/pulls/{number}/reviews?per_page=100");
+        let comments_path = format!("{base}/issues/{number}/comments?per_page=100");
+        let commits_path = format!("{base}/pulls/{number}/commits?per_page=100");
+        let files_path = format!("{base}/pulls/{number}/files?per_page=100");
+        let checks_path = format!("{base}/commits/{}/check-runs?per_page=100", p.head.sha);
+        let (reviews, comments, commits, files, checks) = tokio::join!(
+            self.request::<Vec<ApiReview>>(Method::GET, &reviews_path),
+            self.request::<Vec<ApiComment>>(Method::GET, &comments_path),
+            self.request::<Vec<ApiCommit>>(Method::GET, &commits_path),
+            self.request::<Vec<ApiFile>>(Method::GET, &files_path),
+            self.request::<ApiCheckRuns>(Method::GET, &checks_path),
+        );
+        let pr = p.summary();
+        Ok(PrDetails {
+            pr,
+            body: p.body.unwrap_or_default(),
+            head_sha: p.head.sha,
+            mergeable: p.mergeable,
+            mergeable_state: p.mergeable_state.unwrap_or_else(|| "unknown".into()),
+            additions: p.additions,
+            deletions: p.deletions,
+            labels: p.labels.into_iter().map(Label::from).collect(),
+            assignees: p.assignees.into_iter().map(|a| a.login).collect(),
+            milestone: p.milestone.map(Milestone::from),
+            requested_reviewers: p.requested_reviewers.into_iter().map(|r| r.login).collect(),
+            reviews: reviews?
+                .into_iter()
+                .filter(|r| r.state != "PENDING")
+                .map(|r| PrReview {
+                    author: r.user.map(|u| u.login).unwrap_or_default(),
+                    state: r.state,
+                    body: r.body.unwrap_or_default(),
+                    submitted_at: r.submitted_at,
+                })
+                .collect(),
+            comments: comments?
+                .into_iter()
+                .map(|c| PrComment {
+                    author: c.user.map(|u| u.login).unwrap_or_default(),
+                    body: c.body.unwrap_or_default(),
+                    created_at: c.created_at,
+                })
+                .collect(),
+            commits: commits?.into_iter().map(PrCommit::from).collect(),
+            // Sem permissão para checks (token sem o escopo) não impede o resto.
+            checks: checks
+                .map(|c| {
+                    c.check_runs
+                        .into_iter()
+                        .map(|c| Check {
+                            name: c.name,
+                            status: c.status,
+                            conclusion: c.conclusion,
+                            url: c.html_url,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            files: files?
+                .into_iter()
+                .map(|f| PrFile {
+                    filename: f.filename,
+                    previous_filename: f.previous_filename,
+                    status: f.status,
+                    patch: f.patch,
+                })
+                .collect(),
+        })
+    }
+
+    /// Cria o PR e depois aplica labels, responsáveis, milestone e revisores.
+    /// O que falhar nessa segunda parte volta em `failed`, sem desfazer o PR.
+    pub async fn create_pull(
+        &self,
+        owner: &str,
+        repo: &str,
+        new: &NewPull,
+    ) -> Result<CreatedPull, AppError> {
+        if new.title.trim().is_empty() {
+            return Err(AppError::new(ErrorCode::Forge, "O PR precisa de um título"));
+        }
+        let base = Self::repo_path(owner, repo)?;
+        let p: ApiPull = self
+            .send(
+                Method::POST,
+                &format!("{base}/pulls"),
+                Some(&CreatePull {
+                    title: new.title.trim(),
+                    body: &new.body,
+                    head: &new.head,
+                    base: &new.base,
+                    draft: new.draft,
+                }),
+            )
+            .await?;
+        let mut failed = Vec::new();
+        if !new.labels.is_empty() || !new.assignees.is_empty() || new.milestone.is_some() {
+            let meta = IssueMeta {
+                labels: &new.labels,
+                assignees: &new.assignees,
+                milestone: new.milestone,
+            };
+            let r: Result<serde_json::Value, _> = self
+                .send(
+                    Method::PATCH,
+                    &format!("{base}/issues/{}", p.number),
+                    Some(&meta),
+                )
+                .await;
+            if r.is_err() {
+                failed.push("labels, responsáveis e milestone".to_owned());
+            }
+        }
+        if !new.reviewers.is_empty() {
+            let r: Result<serde_json::Value, _> = self
+                .send(
+                    Method::POST,
+                    &format!("{base}/pulls/{}/requested_reviewers", p.number),
+                    Some(&Reviewers {
+                        reviewers: &new.reviewers,
+                    }),
+                )
+                .await;
+            if r.is_err() {
+                failed.push("revisores".to_owned());
+            }
+        }
+        Ok(CreatedPull {
+            pr: p.summary(),
+            failed,
+        })
+    }
+
+    /// Commits de `head` que ainda não estão em `base`, no provedor.
+    pub async fn compare(
+        &self,
+        owner: &str,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<Comparison, AppError> {
+        let path = format!(
+            "{}/compare/{}...{}",
+            Self::repo_path(owner, repo)?,
+            ref_segment(base)?,
+            ref_segment(head)?
+        );
+        let c: ApiCompare = self.request(Method::GET, &path).await?;
+        Ok(Comparison {
+            ahead_by: c.ahead_by,
+            behind_by: c.behind_by,
+            files: u32::try_from(c.files.len()).unwrap_or(u32::MAX),
+            commits: c.commits.into_iter().map(PrCommit::from).collect(),
+        })
+    }
+
+    /// Quem pode ser revisor ou responsável (colaboradores do repositório).
+    pub async fn collaborators(
+        &self,
+        owner: &str,
+        repo: &str,
+    ) -> Result<Vec<Collaborator>, AppError> {
+        let path = format!(
+            "{}/collaborators?per_page=100",
+            Self::repo_path(owner, repo)?
+        );
+        let people: Vec<Login> = self.request(Method::GET, &path).await?;
+        Ok(people
+            .into_iter()
+            .map(|p| Collaborator { login: p.login })
+            .collect())
+    }
+
+    /// Comentário na conversa do PR ou da issue.
+    pub async fn comment(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        body: &str,
+    ) -> Result<(), AppError> {
+        if body.trim().is_empty() {
+            return Err(AppError::new(ErrorCode::Forge, "Comentário vazio"));
+        }
+        let path = format!("{}/issues/{number}/comments", Self::repo_path(owner, repo)?);
+        let _: serde_json::Value = self.send(Method::POST, &path, Some(&Body { body })).await?;
+        Ok(())
+    }
+
+    pub async fn review(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        event: ReviewEvent,
+        body: &str,
+    ) -> Result<(), AppError> {
+        let event = match event {
+            ReviewEvent::Approve => "APPROVE",
+            ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+            ReviewEvent::Comment => "COMMENT",
+        };
+        let path = format!("{}/pulls/{number}/reviews", Self::repo_path(owner, repo)?);
+        let _: serde_json::Value = self
+            .send(Method::POST, &path, Some(&Review { event, body }))
+            .await?;
+        Ok(())
+    }
+
+    /// Faz o merge e, se pedido (e a branch for deste repositório), apaga a
+    /// branch de origem no remoto.
+    pub async fn merge(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        method: MergeMethod,
+        delete_branch: Option<&str>,
+    ) -> Result<(), AppError> {
+        let base = Self::repo_path(owner, repo)?;
+        // Valida antes do merge, para não fazer o merge e só então recusar.
+        let delete_path = delete_branch
+            .map(|b| Ok::<_, AppError>(format!("{base}/git/refs/heads/{}", ref_segment(b)?)))
+            .transpose()?;
+        let merge_method = match method {
+            MergeMethod::Merge => "merge",
+            MergeMethod::Squash => "squash",
+            MergeMethod::Rebase => "rebase",
+        };
+        let _: serde_json::Value = self
+            .send(
+                Method::PUT,
+                &format!("{base}/pulls/{number}/merge"),
+                Some(&Merge { merge_method }),
+            )
+            .await?;
+        if let Some(path) = delete_path {
+            // Apagar a branch é um extra: o merge já foi feito.
+            let _ = self.delete(&path).await;
+        }
+        Ok(())
+    }
+
+    async fn delete(&self, path: &str) -> Result<(), AppError> {
+        let resp = self
+            .http
+            .delete(format!("{}{path}", self.api))
+            .bearer_auth(&self.token)
+            .header(header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(network)?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(api_error(resp.status(), false, ""))
+        }
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -335,6 +832,24 @@ fn segment(s: &str) -> Result<&str, AppError> {
         Err(AppError::new(
             ErrorCode::Forge,
             format!("Nome inválido para o GitHub: {s}"),
+        ))
+    }
+}
+
+/// Nome de branch num caminho de API: as barras ficam, o resto que o git
+/// aceita e uma URL não aceita é recusado.
+fn ref_segment(s: &str) -> Result<&str, AppError> {
+    if !s.is_empty()
+        && !s.contains("..")
+        && !s.starts_with('/')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+    {
+        Ok(s)
+    } else {
+        Err(AppError::new(
+            ErrorCode::Forge,
+            format!("Nome de branch não suportado aqui: {s}"),
         ))
     }
 }
@@ -515,6 +1030,199 @@ mod tests {
             milestone: None,
         };
         assert!(gh.create_issue("octo", "app", &blank).await.is_err());
+    }
+
+    fn pull_json(number: u32, merged: bool) -> serde_json::Value {
+        serde_json::json!({
+            "number": number, "title": "feat: x", "body": "corpo", "user": {"login": "ana"},
+            "head": {"ref": "feat/x", "sha": "abc123", "repo": {"full_name": "octo/app"}},
+            "base": {"ref": "main", "sha": "def456", "repo": {"full_name": "octo/app"}},
+            "draft": false, "state": if merged { "closed" } else { "open" },
+            "merged_at": if merged { serde_json::json!("2026-12-05T10:00:00Z") } else { serde_json::Value::Null },
+            "html_url": format!("https://github.com/octo/app/pull/{number}"),
+            "updated_at": "2026-12-05T10:00:00Z",
+            "requested_reviewers": [{"login": "octo"}],
+            "labels": [{"name": "ui", "color": "aaaaaa"}],
+            "mergeable": true, "mergeable_state": "clean", "additions": 10, "deletions": 2
+        })
+    }
+
+    #[tokio::test]
+    async fn pulls_map_state_and_reviewers() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/octo/app/pulls"))
+            .and(query_param("state", "closed"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([pull_json(7, true), pull_json(8, false)])),
+            )
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let pulls = gh.pulls("octo", "app", IssueState::Closed).await.unwrap();
+        assert_eq!(pulls[0].state, PrState::Merged);
+        assert_eq!(pulls[1].state, PrState::Open);
+        assert!(pulls[0].same_repo);
+        assert_eq!(pulls[0].requested_reviewers, ["octo"]);
+    }
+
+    #[tokio::test]
+    async fn pull_details_gather_everything_and_tolerate_missing_checks() {
+        let server = MockServer::start().await;
+        let get = |p: &str, body: serde_json::Value| {
+            Mock::given(method("GET"))
+                .and(path(p.to_owned()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        };
+        get("/repos/octo/app/pulls/7", pull_json(7, false))
+            .mount(&server)
+            .await;
+        get(
+            "/repos/octo/app/pulls/7/reviews",
+            serde_json::json!([
+                {"user": {"login": "bia"}, "state": "APPROVED", "body": "", "submitted_at": "2026-12-05T11:00:00Z"},
+                {"user": {"login": "eu"}, "state": "PENDING", "body": ""}
+            ]),
+        )
+        .mount(&server)
+        .await;
+        get(
+            "/repos/octo/app/issues/7/comments",
+            serde_json::json!([{"user": {"login": "bia"}, "body": "ok", "created_at": "2026-12-05T11:00:00Z"}]),
+        )
+        .mount(&server)
+        .await;
+        get(
+            "/repos/octo/app/pulls/7/commits",
+            serde_json::json!([{"sha": "abc123", "commit": {"message": "feat: x\n\ncorpo", "author": {"name": "Ana"}}, "author": null}]),
+        )
+        .mount(&server)
+        .await;
+        get(
+            "/repos/octo/app/pulls/7/files",
+            serde_json::json!([{"filename": "a.rs", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]),
+        )
+        .mount(&server)
+        .await;
+        Mock::given(path("/repos/octo/app/commits/abc123/check-runs"))
+            .respond_with(
+                ResponseTemplate::new(403).set_body_json(serde_json::json!({"message": "no"})),
+            )
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let d = gh.pull("octo", "app", 7).await.unwrap();
+        assert_eq!(d.reviews.len(), 1);
+        assert_eq!(d.comments[0].body, "ok");
+        assert_eq!(d.commits[0].summary, "feat: x");
+        assert_eq!(d.commits[0].author, "Ana");
+        assert_eq!(d.files[0].filename, "a.rs");
+        assert!(d.checks.is_empty());
+        assert_eq!(d.mergeable, Some(true));
+    }
+
+    #[tokio::test]
+    async fn create_pull_reports_metadata_that_failed() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls"))
+            .and(body_partial_json(
+                serde_json::json!({"head": "feat/x", "base": "main", "draft": true}),
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_json(pull_json(9, false)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/repos/octo/app/issues/9"))
+            .and(body_partial_json(
+                serde_json::json!({"labels": ["ui"], "milestone": 2}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/requested_reviewers"))
+            .respond_with(
+                ResponseTemplate::new(422).set_body_json(serde_json::json!({"message": "no"})),
+            )
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let new = NewPull {
+            title: "feat: x".into(),
+            body: String::new(),
+            head: "feat/x".into(),
+            base: "main".into(),
+            draft: true,
+            labels: vec!["ui".into()],
+            assignees: vec![],
+            reviewers: vec!["bia".into()],
+            milestone: Some(2),
+        };
+        let out = gh.create_pull("octo", "app", &new).await.unwrap();
+        assert_eq!(out.pr.number, 9);
+        assert_eq!(out.failed, ["revisores"]);
+    }
+
+    #[tokio::test]
+    async fn merge_then_delete_branch() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/repos/octo/app/pulls/9/merge"))
+            .and(body_partial_json(
+                serde_json::json!({"merge_method": "squash"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"merged": true})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/repos/octo/app/git/refs/heads/feat/x"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        gh.merge("octo", "app", 9, MergeMethod::Squash, Some("feat/x"))
+            .await
+            .unwrap();
+        assert!(
+            gh.merge("octo", "app", 9, MergeMethod::Squash, Some("../x"))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn review_and_compare() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/reviews"))
+            .and(body_partial_json(serde_json::json!({"event": "APPROVE"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/octo/app/compare/main...feat/x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ahead_by": 2, "behind_by": 0, "files": [{}, {}, {}],
+                "commits": [{"sha": "a1", "commit": {"message": "um"}, "author": {"login": "ana"}}]
+            })))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        gh.review("octo", "app", 9, ReviewEvent::Approve, "")
+            .await
+            .unwrap();
+        let c = gh.compare("octo", "app", "main", "feat/x").await.unwrap();
+        assert_eq!((c.ahead_by, c.files), (2, 3));
+        assert_eq!(c.commits[0].author, "ana");
     }
 
     #[tokio::test]
