@@ -37,6 +37,14 @@
         <span>Issues</span>
       </button>
     }
+    <button
+      type="button"
+      class="wip"
+      [class.active]="store.view() === 'work'"
+      (click)="store.view.set('work')"
+    >
+      <span>Meu trabalho</span>
+    </button>
   </div>
 
   <section>

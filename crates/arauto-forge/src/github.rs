@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{
     AccountRepo, Check, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue, IssueOptions,
-    IssueState, Label, MergeMethod, Milestone, NewIssue, NewPull, PrComment, PrCommit, PrDetails,
-    PrFile, PrReview, PrState, PullRequest, ReviewEvent,
+    IssueState, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PrComment, PrCommit,
+    PrDetails, PrFile, PrReview, PrState, PullRequest, ReviewEvent, WorkItem,
 };
 
 /// Cliente autenticado com um token. O token nunca aparece em logs nem em erros.
@@ -286,6 +286,49 @@ struct ApiCompare {
     files: Vec<serde_json::Value>,
 }
 
+#[derive(Deserialize)]
+struct SearchResult {
+    items: Vec<SearchItem>,
+}
+
+#[derive(Deserialize)]
+struct SearchItem {
+    number: u32,
+    title: String,
+    user: Option<Login>,
+    #[serde(default)]
+    draft: bool,
+    html_url: String,
+    repository_url: String,
+    updated_at: String,
+    pull_request: Option<serde_json::Value>,
+}
+
+impl From<SearchItem> for WorkItem {
+    fn from(i: SearchItem) -> Self {
+        // `https://api.github.com/repos/dono/nome` → `dono/nome`.
+        let repo = i
+            .repository_url
+            .rsplitn(3, '/')
+            .take(2)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("/");
+        WorkItem {
+            is_pull: i.pull_request.is_some(),
+            repo,
+            number: i.number,
+            title: i.title,
+            author: i.user.map(|u| u.login).unwrap_or_default(),
+            draft: i.draft,
+            url: i.html_url,
+            updated_at: i.updated_at,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct CreatePull<'a> {
     title: &'a str,
@@ -485,6 +528,27 @@ impl GitHub {
         Ok(IssueOptions {
             labels: labels.into_iter().map(Label::from).collect(),
             milestones: milestones.into_iter().map(Milestone::from).collect(),
+        })
+    }
+
+    /// PRs pedindo a revisão da pessoa, PRs dela e issues atribuídas a ela,
+    /// em todos os repositórios (busca do GitHub, até 50 de cada).
+    pub async fn my_work(&self) -> Result<MyWork, AppError> {
+        let search = |q: &'static str| {
+            let path = format!("/search/issues?q={q}&sort=updated&order=desc&per_page=50");
+            async move { self.request::<SearchResult>(Method::GET, &path).await }
+        };
+        let (review, authored, assigned) = tokio::join!(
+            search("is:open+is:pr+review-requested:@me+archived:false"),
+            search("is:open+is:pr+author:@me+archived:false"),
+            search("is:open+is:issue+assignee:@me+archived:false"),
+        );
+        let items = |r: SearchResult| r.items.into_iter().map(WorkItem::from).collect();
+        Ok(MyWork {
+            host: self.host.clone(),
+            review: items(review?),
+            authored: items(authored?),
+            assigned: items(assigned?),
         })
     }
 
@@ -1223,6 +1287,53 @@ mod tests {
         let c = gh.compare("octo", "app", "main", "feat/x").await.unwrap();
         assert_eq!((c.ahead_by, c.files), (2, 3));
         assert_eq!(c.commits[0].author, "ana");
+    }
+
+    #[tokio::test]
+    async fn my_work_runs_three_searches() {
+        let server = MockServer::start().await;
+        let item = |n: u32, pull: bool| {
+            let mut v = serde_json::json!({
+                "number": n, "title": format!("t{n}"), "user": {"login": "ana"},
+                "html_url": format!("https://github.com/octo/app/issues/{n}"),
+                "repository_url": "https://api.github.com/repos/octo/app",
+                "updated_at": "2026-12-05T10:00:00Z"
+            });
+            if pull {
+                v["pull_request"] = serde_json::json!({});
+                v["draft"] = serde_json::json!(true);
+            }
+            v
+        };
+        for (q, body) in [
+            (
+                "is:open is:pr review-requested:@me archived:false",
+                serde_json::json!({"items": [item(1, true)]}),
+            ),
+            (
+                "is:open is:pr author:@me archived:false",
+                serde_json::json!({"items": [item(2, true), item(3, true)]}),
+            ),
+            (
+                "is:open is:issue assignee:@me archived:false",
+                serde_json::json!({"items": [item(4, false)]}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/search/issues"))
+                .and(query_param("q", q))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let w = gh.my_work().await.unwrap();
+        assert_eq!(w.review.len(), 1);
+        assert!(w.review[0].is_pull && w.review[0].draft);
+        assert_eq!(w.authored.len(), 2);
+        assert_eq!(w.assigned[0].repo, "octo/app");
+        assert!(!w.assigned[0].is_pull);
     }
 
     #[tokio::test]

@@ -34,6 +34,7 @@ import { IssuesPage } from './features/issues/issues-page';
 import { NewIssue } from './features/issues/new-issue';
 import { NewPull } from './features/pulls/new-pull';
 import { PullsPage } from './features/pulls/pulls-page';
+import { MyWork } from './features/work/my-work';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
@@ -64,6 +65,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     NewIssue,
     PullsPage,
     NewPull,
+    MyWork,
     ProviderBadge,
     GraphView,
     Sidebar,
@@ -199,6 +201,10 @@ export class App {
             label: 'Ver issues',
             disabled: !forge,
             run: () => this.store.view.set('issues'),
+          },
+          {
+            label: 'Meu trabalho',
+            run: () => this.store.view.set('work'),
           },
           {
             label: this.store.account() ? 'Desconectar GitHub…' : 'Conectar GitHub…',

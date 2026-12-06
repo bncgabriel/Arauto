@@ -1,0 +1,115 @@
+<div class="head">
+  <div class="head-text">
+    <h1>Meu trabalho</h1>
+    <span class="muted">O que precisa de você em todas as contas conectadas</span>
+  </div>
+  @if (accounts.github(); as a) {
+    <span class="accounts">Contas: <app-provider kind="github" [size]="12" /> · {{ a.login }}</span>
+  }
+  <button type="button" class="small ghost" (click)="reload()">Atualizar</button>
+</div>
+
+@if (!accounts.github()) {
+  <div class="empty">
+    <p>Conecte a conta do GitHub para ver o que precisa de você.</p>
+    <button type="button" class="primary" (click)="accounts.connect()">Conectar GitHub</button>
+  </div>
+} @else if (work.error()) {
+  <p class="empty danger-text">Não foi possível consultar o GitHub.</p>
+} @else {
+  @let w = work.value();
+  <div class="grid">
+    <section aria-label="Aguardando sua revisão">
+      <div class="section-head">
+        <h2>Aguardando sua revisão</h2>
+        <span class="count warning">{{ w?.review?.length ?? '' }}</span>
+      </div>
+      @for (i of w?.review ?? []; track i.url) {
+        <button type="button" class="card" (click)="open(i)">
+          <span class="meta"
+            ><span class="mono warning">#{{ i.number }}</span> {{ i.repo }} ·
+            <app-provider kind="github" [name]="false" [size]="11"
+          /></span>
+          <span class="title">{{ i.title }}</span>
+          <span class="meta">{{ i.author }} · atualizado {{ when(i.updated_at) }}</span>
+        </button>
+      } @empty {
+        <p class="note">{{ work.isLoading() ? 'Carregando…' : 'Nada esperando por você.' }}</p>
+      }
+    </section>
+
+    <section aria-label="Seus pull requests abertos">
+      <div class="section-head">
+        <h2>Seus pull requests abertos</h2>
+        <span class="count">{{ w?.authored?.length ?? '' }}</span>
+      </div>
+      @for (i of w?.authored ?? []; track i.url) {
+        <button type="button" class="card" (click)="open(i)">
+          <span class="meta"
+            ><span class="mono success">#{{ i.number }}</span> {{ i.repo }} ·
+            <app-provider kind="github" [name]="false" [size]="11"
+          /></span>
+          <span class="title">{{ i.title }}</span>
+          <span class="meta"
+            >{{ i.draft ? 'rascunho · ' : '' }}atualizado {{ when(i.updated_at) }}</span
+          >
+        </button>
+      } @empty {
+        <p class="note">{{ work.isLoading() ? 'Carregando…' : 'Nenhum PR seu aberto.' }}</p>
+      }
+    </section>
+
+    <section aria-label="Issues atribuídas a você">
+      <div class="section-head">
+        <h2>Issues atribuídas a você</h2>
+        <span class="count">{{ w?.assigned?.length ?? '' }}</span>
+      </div>
+      @for (i of w?.assigned ?? []; track i.url) {
+        <div class="card row">
+          <span class="grow">
+            <span class="meta">#{{ i.number }} · {{ i.repo }}</span>
+            <span class="title">{{ i.title }}</span>
+          </span>
+          <button type="button" class="small" (click)="open(i)">
+            {{ isHere(i) ? 'Criar branch' : 'Abrir' }}
+          </button>
+        </div>
+      } @empty {
+        <p class="note">
+          {{ work.isLoading() ? 'Carregando…' : 'Nenhuma issue atribuída a você.' }}
+        </p>
+      }
+    </section>
+
+    <section aria-label="Branches locais sem pull request">
+      <div class="section-head">
+        <h2>Branches locais sem PR</h2>
+        <span class="count">{{ branches().length || '' }}</span>
+      </div>
+      @if (!store.forge()) {
+        <p class="note">Abra um repositório do GitHub para ver as branches dele aqui.</p>
+      } @else {
+        @for (b of branches(); track b.full_name) {
+          <div class="card row">
+            <span class="grow">
+              <span class="title mono">{{ b.name }}</span>
+              <span class="meta"
+                >{{ store.repo()?.name }} · segue {{ b.upstream }}
+                @if (b.ahead) {
+                  · {{ b.ahead }} por enviar
+                }
+              </span>
+            </span>
+            <button type="button" class="small accent" (click)="openPull(b)">Abrir PR</button>
+          </div>
+        } @empty {
+          <p class="note">Nenhuma branch enviada sem PR.</p>
+        }
+        <p class="note">
+          Aparecem aqui as branches do repositório aberto já enviadas ao GitHub que ainda não têm
+          PR.
+        </p>
+      }
+    </section>
+  </div>
+}
