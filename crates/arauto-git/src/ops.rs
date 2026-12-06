@@ -356,6 +356,22 @@ pub async fn fetch(git: &GitCli, repo: &Path, ctx: &JobContext) -> Result<(), Ap
         .map(drop)
 }
 
+/// Baixa o pull request `number` do remoto para a branch local `pr-<n>`
+/// (funciona também para PRs de forks). Devolve o nome da branch.
+pub async fn fetch_pull(
+    git: &GitCli,
+    repo: &Path,
+    remote: &str,
+    number: u32,
+    ctx: &JobContext,
+) -> Result<String, AppError> {
+    let branch = format!("pr-{number}");
+    let refspec = format!("+refs/pull/{number}/head:refs/heads/{branch}");
+    git.run_job(repo, &["fetch", "--progress", arg(remote)?, &refspec], ctx)
+        .await?;
+    Ok(branch)
+}
+
 pub async fn pull(git: &GitCli, repo: &Path, ctx: &JobContext) -> Result<(), AppError> {
     git.run_job(repo, &["pull", "--progress"], ctx)
         .await

@@ -70,6 +70,8 @@ pub struct PullRequest {
     pub url: String,
     /// ISO 8601, como a API devolve.
     pub updated_at: String,
+    /// Pessoas a quem a revisão foi pedida e ainda não revisaram.
+    pub requested_reviewers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -101,6 +103,32 @@ pub struct PrFile {
     pub patch: Option<String>,
 }
 
+/// Commit de um pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PrCommit {
+    pub sha: String,
+    /// Primeira linha da mensagem.
+    pub summary: String,
+    pub author: String,
+}
+
+/// Check (GitHub Actions e afins) do último commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Check {
+    pub name: String,
+    /// queued, in_progress, completed.
+    pub status: String,
+    /// success, failure, neutral, cancelled, skipped, timed_out… quando terminou.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
 /// Detalhes de um pull request. Os arquivos vêm à parte (`PrFile`), para a
 /// camada de cima convertê-los no mesmo formato de diff do resto do app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,13 +140,62 @@ pub struct PrDetails {
     pub mergeable: Option<bool>,
     /// clean, dirty (conflito), blocked, behind, unstable, unknown, draft.
     pub mergeable_state: String,
-    pub commits: u32,
     pub additions: u32,
     pub deletions: u32,
-    pub changed_files: u32,
+    pub labels: Vec<Label>,
+    pub assignees: Vec<String>,
+    pub milestone: Option<Milestone>,
+    pub requested_reviewers: Vec<String>,
     pub reviews: Vec<PrReview>,
     pub comments: Vec<PrComment>,
+    pub commits: Vec<PrCommit>,
+    pub checks: Vec<Check>,
     pub files: Vec<PrFile>,
+}
+
+/// Dados de um pull request novo.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct NewPull {
+    pub title: String,
+    pub body: String,
+    /// Branch de origem (já no remoto).
+    pub head: String,
+    /// Branch de destino.
+    pub base: String,
+    pub draft: bool,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    pub reviewers: Vec<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<u32>,
+}
+
+/// PR criado; `failed` lista o que não foi aplicado depois (labels,
+/// revisores…), para a tela avisar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct CreatedPull {
+    pub pr: PullRequest,
+    pub failed: Vec<String>,
+}
+
+/// Comparação entre duas branches no provedor, para o formulário de PR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Comparison {
+    pub ahead_by: u32,
+    pub behind_by: u32,
+    pub commits: Vec<PrCommit>,
+    pub files: u32,
+}
+
+/// Pessoa que pode revisar ou ser responsável.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Collaborator {
+    pub login: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]

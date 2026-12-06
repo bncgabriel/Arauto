@@ -1,0 +1,370 @@
+<section class="list" aria-label="Pull requests">
+  <div class="list-head">
+    <h1>Pull requests</h1>
+    <button
+      type="button"
+      class="primary small"
+      [disabled]="!pulls.ready()"
+      (click)="store.view.set('new-pull')"
+    >
+      Novo PR
+    </button>
+  </div>
+  @if (!store.forge()) {
+    <p class="empty">Este repositório não tem um remoto no GitHub.</p>
+  } @else if (!store.account()) {
+    <div class="empty">
+      <p>Conecte a conta do GitHub para ver e criar pull requests.</p>
+      <button type="button" class="primary" (click)="connect.emit()">Conectar GitHub</button>
+    </div>
+  } @else {
+    <div class="tabs-row" role="group" aria-label="Filtro">
+      <button
+        type="button"
+        class="filter"
+        [attr.aria-pressed]="pulls.state() === 'open' && !pulls.toReview()"
+        (click)="pulls.state.set('open'); pulls.toReview.set(false)"
+      >
+        Abertos
+        @if (pulls.state() === 'open' && pulls.list.hasValue()) {
+          {{ pulls.list.value().length }}
+        }
+      </button>
+      <button
+        type="button"
+        class="filter"
+        [attr.aria-pressed]="pulls.toReview()"
+        (click)="pulls.state.set('open'); pulls.toReview.set(true)"
+      >
+        Para revisar
+        @if (pulls.reviewCount()) {
+          {{ pulls.reviewCount() }}
+        }
+      </button>
+      <button
+        type="button"
+        class="filter"
+        [attr.aria-pressed]="pulls.state() === 'closed'"
+        (click)="pulls.state.set('closed'); pulls.toReview.set(false)"
+      >
+        Fechados
+      </button>
+    </div>
+    <div class="rows" role="listbox" aria-label="Lista de pull requests">
+      @if (pulls.list.isLoading() && !pulls.list.hasValue()) {
+        <p class="empty">Carregando…</p>
+      } @else if (pulls.list.error()) {
+        <p class="empty danger-text">Não foi possível carregar os pull requests.</p>
+      } @else if (!pulls.shown().length) {
+        <p class="empty">Nenhum pull request aqui.</p>
+      }
+      @for (p of pulls.shown(); track p.number) {
+        <button
+          type="button"
+          role="option"
+          class="row"
+          [attr.aria-selected]="pulls.current()?.number === p.number"
+          (click)="pulls.selected.set(p.number)"
+        >
+          <span class="row-top">
+            <span class="mono num" [class]="p.state">#{{ p.number }}</span>
+            <app-provider [kind]="githubKind(store.forge()?.host)" [size]="11" />
+            <span class="grow"></span>
+            @if (p.draft) {
+              <span class="faint small">rascunho</span>
+            }
+          </span>
+          <span class="row-title">{{ p.title }}</span>
+          <span class="muted small"
+            >{{ p.author }}
+            @if (p.requested_reviewers.includes(store.account()?.login ?? '')) {
+              · pede sua revisão
+            }
+          </span>
+        </button>
+      }
+    </div>
+  }
+</section>
+
+<div class="main">
+  @if (pulls.current(); as p) {
+    <div class="main-head">
+      <div class="title-row">
+        <span class="pill" [class]="p.draft && p.state === 'open' ? 'draft' : p.state">{{
+          stateLabel(p)
+        }}</span>
+        <h2>
+          {{ p.title }} <span class="muted">#{{ p.number }}</span>
+        </h2>
+      </div>
+      <span class="muted small">
+        <span class="mono">{{ p.head }}</span> → <span class="mono">{{ p.base }}</span>
+        @if (pulls.detail.value(); as d) {
+          · {{ d.commits.length }} commits · +{{ d.additions }} −{{ d.deletions }}
+        }
+        · atualizado {{ when(p.updated_at) }}
+      </span>
+      @let d = pulls.detail.value();
+      <div class="tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="pulls.tab() === 'conversation'"
+          (click)="pulls.tab.set('conversation')"
+        >
+          Conversa {{ d ? d.comments.length + d.reviews.length : '' }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="pulls.tab() === 'commits'"
+          (click)="pulls.tab.set('commits')"
+        >
+          Commits {{ d?.commits?.length ?? '' }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="pulls.tab() === 'changes'"
+          (click)="pulls.tab.set('changes')"
+        >
+          Alterações {{ d?.files?.length ?? '' }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="pulls.tab() === 'checks'"
+          (click)="pulls.tab.set('checks')"
+        >
+          Checks {{ d?.checks?.length ?? '' }}
+        </button>
+      </div>
+    </div>
+
+    <div class="content">
+      @if (pulls.detail.isLoading() && !pulls.detail.hasValue()) {
+        <p class="empty">Carregando…</p>
+      } @else if (pulls.detail.error()) {
+        <p class="empty danger-text">Não foi possível carregar este pull request.</p>
+      } @else if (pulls.detail.value(); as d) {
+        @switch (pulls.tab()) {
+          @case ('conversation') {
+            <article class="post">
+              <span class="post-head"
+                ><strong>{{ d.pr.author }}</strong>
+                <span class="muted">abriu este pull request</span></span
+              >
+              <p class="post-body">{{ d.body.trim() || 'Sem descrição.' }}</p>
+            </article>
+            @for (r of d.reviews; track $index) {
+              @if (r.body.trim() || r.state !== 'COMMENTED') {
+                <article class="post">
+                  <span class="post-head"
+                    ><strong>{{ r.author }}</strong>
+                    <span class="muted"
+                      >{{ reviewText(r.state) }} {{ when(r.submitted_at) }}</span
+                    ></span
+                  >
+                  @if (r.body.trim()) {
+                    <p class="post-body">{{ r.body }}</p>
+                  }
+                </article>
+              }
+            }
+            @for (c of d.comments; track $index) {
+              <article class="post">
+                <span class="post-head"
+                  ><strong>{{ c.author }}</strong>
+                  <span class="muted">{{ when(c.created_at) }}</span></span
+                >
+                <p class="post-body">{{ c.body }}</p>
+              </article>
+            }
+            <div class="reply">
+              <textarea
+                aria-label="Comentário"
+                placeholder="Escreva um comentário (Markdown)"
+                [value]="comment()"
+                (input)="comment.set($any($event.target).value)"
+              ></textarea>
+              <div class="reply-actions">
+                @if (!isMine() && d.pr.state === 'open') {
+                  <button
+                    type="button"
+                    [disabled]="!comment().trim() || store.busy()"
+                    (click)="requestChanges()"
+                  >
+                    Pedir alterações
+                  </button>
+                }
+                <button
+                  type="button"
+                  class="primary"
+                  [disabled]="!comment().trim() || store.busy()"
+                  (click)="sendComment()"
+                >
+                  Comentar
+                </button>
+              </div>
+            </div>
+          }
+          @case ('commits') {
+            @for (c of d.commits; track c.sha) {
+              <div class="commit">
+                <span class="mono muted">{{ c.sha.slice(0, 7) }}</span>
+                <span class="grow">{{ c.summary }}</span>
+                <span class="muted small">{{ c.author }}</span>
+              </div>
+            }
+          }
+          @case ('changes') {
+            @for (f of d.files; track f.path) {
+              <div class="file">
+                <div class="file-head">
+                  <span class="mono grow">{{ f.path }}</span>
+                  <label class="check small"
+                    ><input
+                      type="checkbox"
+                      [checked]="seen().has(f.path)"
+                      (change)="toggleSeen(f.path, $any($event.target).checked)"
+                    />Visto</label
+                  >
+                </div>
+                @if (!seen().has(f.path)) {
+                  @if (f.binary || !f.hunks.length) {
+                    <p class="note">Arquivo binário ou grande demais para mostrar aqui.</p>
+                  } @else {
+                    <app-diff-view [diff]="f" />
+                  }
+                }
+              </div>
+            }
+            <p class="note">
+              {{ seen().size }} de {{ d.files.length }} arquivos marcados como vistos.
+            </p>
+          }
+          @case ('checks') {
+            @for (c of d.checks; track $index) {
+              <button type="button" class="check-row" (click)="open(c.url)">
+                <span class="grow">{{ c.name }}</span>
+                <span class="small" [class]="checkTone(c)">{{ checkText(c) }}</span>
+              </button>
+            } @empty {
+              <p class="empty">Nenhum check neste commit.</p>
+            }
+          }
+        }
+      }
+    </div>
+  } @else if (pulls.ready()) {
+    <p class="empty">Selecione um pull request.</p>
+  }
+</div>
+
+<aside class="side" aria-label="Status e merge">
+  @if (pulls.detail.value(); as d) {
+    <div class="group">
+      <h3 class="section-label">Revisões</h3>
+      @for (r of reviews(); track r.author) {
+        <div class="kv">
+          <span>{{ r.author }}</span>
+          <span
+            class="small"
+            [class.success]="r.state === 'APPROVED'"
+            [class.danger]="r.state === 'CHANGES_REQUESTED'"
+            >{{ reviewText(r.state) }}</span
+          >
+        </div>
+      }
+      @for (r of pending(); track r) {
+        <div class="kv">
+          <span>{{ r }}</span><span class="small muted">pendente</span>
+        </div>
+      }
+      @if (!reviews().length && !pending().length) {
+        <span class="muted small">Nenhuma revisão ainda.</span>
+      }
+    </div>
+    @if (d.checks.length) {
+      <div class="group">
+        <h3 class="section-label">
+          Checks
+          <span
+            [class]="
+              checks().state === 'none'
+                ? 'muted'
+                : checks().state === 'pending'
+                  ? 'warning'
+                  : checks().state
+            "
+            >{{ checks().passed }}/{{ checks().total }}</span
+          >
+        </h3>
+        @for (c of d.checks.slice(0, 6); track $index) {
+          <div class="kv">
+            <span class="ellipsis">{{ c.name }}</span>
+            <span class="small" [class]="checkTone(c)">{{ checkText(c) }}</span>
+          </div>
+        }
+      </div>
+    }
+    <div class="facts">
+      <span class="muted">Milestone</span><span>{{ d.milestone?.title ?? '—' }}</span>
+      <span class="muted">Labels</span>
+      <span class="labels">
+        @for (l of d.labels; track l.name) {
+          <span class="label" [style.--c]="color(l.color)">{{ l.name }}</span>
+        } @empty {
+          —
+        }
+      </span>
+      <span class="muted">Responsável</span><span>{{ d.assignees.join(', ') || '—' }}</span>
+    </div>
+    <span class="grow"></span>
+    <div class="merge">
+      <span class="small" [class]="mergeStatus().tone">{{ mergeStatus().text }}</span>
+      @if (d.pr.state === 'open') {
+        <label class="field">
+          Método
+          <select [value]="method()" (change)="method.set($any($event.target).value)">
+            <option value="squash">Squash e merge</option>
+            <option value="merge">Merge commit</option>
+            <option value="rebase">Rebase e merge</option>
+          </select>
+        </label>
+        @if (d.pr.same_repo) {
+          <label class="check small"
+            ><input
+              type="checkbox"
+              [checked]="deleteBranch()"
+              (change)="deleteBranch.set($any($event.target).checked)"
+            />Apagar a branch depois</label
+          >
+        }
+        <button
+          type="button"
+          class="primary big"
+          [disabled]="!canMerge() || store.busy()"
+          (click)="merge()"
+        >
+          {{ mergeLabel[method()] }}
+        </button>
+      }
+      <div class="pair">
+        @if (!isMine() && d.pr.state === 'open') {
+          <button type="button" [disabled]="store.busy()" (click)="approve()">Aprovar</button>
+        }
+        <button
+          type="button"
+          [disabled]="store.busy() || d.pr.state === 'merged'"
+          title="Traz a branch do PR e troca para ela (git switch)"
+          (click)="pulls.checkout(d.pr)"
+        >
+          Trocar para a branch
+        </button>
+      </div>
+      <button type="button" class="ghost small" (click)="open(d.pr.url)">Abrir no navegador</button>
+    </div>
+  }
+</aside>

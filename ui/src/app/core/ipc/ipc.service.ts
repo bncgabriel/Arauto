@@ -13,6 +13,14 @@ import type { ForgeRepo } from './bindings/ForgeRepo';
 import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
 import type { Issue } from './bindings/Issue';
+import type { Comparison } from './bindings/Comparison';
+import type { CreatedPull } from './bindings/CreatedPull';
+import type { MergeMethod } from './bindings/MergeMethod';
+import type { NewPull } from './bindings/NewPull';
+import type { PullOptions } from './bindings/PullOptions';
+import type { PullRequest } from './bindings/PullRequest';
+import type { PullView } from './bindings/PullView';
+import type { ReviewEvent } from './bindings/ReviewEvent';
 import type { IssueOptions } from './bindings/IssueOptions';
 import type { IssueState } from './bindings/IssueState';
 import type { NewIssue } from './bindings/NewIssue';
@@ -84,6 +92,21 @@ interface Commands {
   forge_issue_options: { args: R; result: IssueOptions };
   forge_issue_assign: { args: R & { number: number }; result: Issue };
   forge_issue_create: { args: R & { issue: NewIssue }; result: Issue };
+  forge_pulls: { args: R & { prState: IssueState }; result: PullRequest[] };
+  forge_pull: { args: R & { number: number }; result: PullView };
+  forge_pull_options: { args: R; result: PullOptions };
+  forge_pull_compare: { args: R & { base: string; head: string }; result: Comparison };
+  forge_pull_create: { args: R & { pull: NewPull }; result: CreatedPull };
+  forge_pull_comment: { args: R & { number: number; body: string }; result: void };
+  forge_pull_review: {
+    args: R & { number: number; event: ReviewEvent; body: string };
+    result: void;
+  };
+  forge_pull_merge: {
+    args: R & { number: number; method: MergeMethod; deleteBranch: string | null };
+    result: void;
+  };
+  fetch_pull: { args: R & { remote: string; number: number }; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };
     result: void;

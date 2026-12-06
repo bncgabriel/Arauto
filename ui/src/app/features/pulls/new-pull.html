@@ -1,0 +1,168 @@
+<form class="page" (submit)="$event.preventDefault(); submit()">
+  <div class="head">
+    <div class="head-text">
+      <h1>Novo pull request</h1>
+      @if (store.forge(); as f) {
+        <span class="muted"
+          >Destino: {{ f.owner }}/{{ f.name }} ·
+          <app-provider [kind]="githubKind(f.host)" [host]="f.host" [size]="12"
+        /></span>
+      }
+    </div>
+  </div>
+
+  <div class="split">
+    <div class="main">
+      <div class="branches">
+        <span class="ref head-ref mono">{{ head() ?? 'HEAD destacado' }}</span>
+        <span class="muted">→</span>
+        <select
+          class="ref-select mono"
+          aria-label="Branch de destino"
+          [value]="base()"
+          (change)="base.set($any($event.target).value)"
+        >
+          @for (b of bases(); track b) {
+            <option [value]="b">{{ b }}</option>
+          }
+        </select>
+        @if (compare.value(); as c) {
+          <span class="muted small"
+            >{{ c.ahead_by }} commits · {{ c.files }} arquivos
+            @if (c.behind_by) {
+              · {{ c.behind_by }} atrás de {{ base() }}
+            }
+          </span>
+        } @else if (compare.isLoading()) {
+          <span class="faint small">Comparando…</span>
+        }
+      </div>
+
+      @if (!head()) {
+        <p class="banner">Troque para uma branch antes de abrir um pull request.</p>
+      } @else if (!published()) {
+        <div class="banner">
+          <span class="grow"
+            >A branch <span class="mono">{{ head() }}</span> ainda não está toda no GitHub. Envie
+            antes de criar o PR.</span
+          >
+          <button type="button" class="primary small" [disabled]="store.busy()" (click)="push()">
+            Enviar (push)
+          </button>
+        </div>
+      } @else if (compare.value()?.ahead_by === 0) {
+        <p class="banner">
+          Nada para mesclar: {{ head() }} não tem commits novos em relação a {{ base() }}.
+        </p>
+      }
+
+      <label class="field">
+        Título
+        <input
+          type="text"
+          class="title"
+          [value]="title()"
+          (input)="title.set($any($event.target).value)"
+        />
+      </label>
+      <label class="field grow">
+        <span class="label-row"
+          ><span>Descrição</span
+          ><span class="faint"
+            >{{ options.value()?.template ? 'Modelo do repositório' : '' }} · Markdown</span
+          ></span
+        >
+        <textarea
+          class="mono"
+          [value]="body()"
+          (input)="body.set($any($event.target).value)"
+        ></textarea>
+      </label>
+      @if (compare.value()?.commits?.length) {
+        <div class="commits">
+          <h2 class="section-label">Commits incluídos</h2>
+          @for (c of compare.value()?.commits ?? []; track c.sha) {
+            <div class="commit">
+              <span class="mono muted">{{ c.sha.slice(0, 7) }}</span>{{ c.summary }}
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <aside aria-label="Metadados do pull request">
+      <div class="group">
+        <span class="muted small">Revisores</span>
+        <div class="chips">
+          @for (p of people(); track p) {
+            <button
+              type="button"
+              class="chip"
+              [attr.aria-pressed]="reviewers().includes(p)"
+              (click)="toggle('reviewers', p)"
+            >
+              {{ p }}
+            </button>
+          } @empty {
+            <span class="faint small">
+              {{ options.isLoading() ? 'Carregando…' : 'Nenhum colaborador disponível.' }}
+            </span>
+          }
+        </div>
+      </div>
+      <div class="group">
+        <span class="muted small">Responsáveis</span>
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="assignMe()"
+            (change)="assignMe.set($any($event.target).checked)"
+          />Eu ({{ store.account()?.login }})</label
+        >
+      </div>
+      <div class="group">
+        <span class="muted small">Labels</span>
+        <div class="labels">
+          @for (l of options.value()?.labels ?? []; track l.name) {
+            <button
+              type="button"
+              class="label"
+              [style.--c]="color(l.color)"
+              [attr.aria-pressed]="labels().includes(l.name)"
+              (click)="toggle('labels', l.name)"
+            >
+              {{ l.name }}
+            </button>
+          } @empty {
+            <span class="faint small">Sem labels.</span>
+          }
+        </div>
+      </div>
+      <label class="field">
+        Milestone
+        <select (change)="setMilestone($any($event.target).value)">
+          <option value="">Nenhuma</option>
+          @for (m of options.value()?.milestones ?? []; track m.number) {
+            <option [value]="m.number">{{ m.title }}</option>
+          }
+        </select>
+      </label>
+      <label class="check"
+        ><input
+          type="checkbox"
+          [checked]="draft()"
+          (change)="draft.set($any($event.target).checked)"
+        />Abrir como rascunho</label
+      >
+    </aside>
+  </div>
+
+  <div class="foot">
+    <span class="grow muted small"
+      >No GitHub, labels, milestone, responsáveis e revisores são aplicados logo depois de criar o
+      PR. O método de merge é escolhido na hora do merge.</span
+    >
+    <button type="button" (click)="store.view.set('pulls')">Cancelar</button>
+    <button type="submit" class="primary" [disabled]="!canCreate()">Criar pull request</button>
+  </div>
+</form>
