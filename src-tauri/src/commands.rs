@@ -10,8 +10,8 @@ use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
 use arauto_forge::{
     AccountRepo, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo,
     GITHUB_CLIENT_ID, GITHUB_SCOPES, GitHub, Issue, IssueOptions, IssueState, Label, MergeMethod,
-    Milestone, NewIssue, NewPull, Poll, PrComment, PrCommit, PrReview, PullRequest, ReviewEvent,
-    login_http_client, parse_remote,
+    Milestone, MyWork, NewIssue, NewPull, Poll, PrComment, PrCommit, PrReview, PullRequest,
+    ReviewEvent, login_http_client, parse_remote,
 };
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
@@ -100,6 +100,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_pull_review,
         forge_pull_merge,
         fetch_pull,
+        forge_my_work,
     ]
 }
 
@@ -723,6 +724,19 @@ fn forge_device_cancel() {
     if let Ok(mut login) = DEVICE_LOGIN.lock() {
         *login = None;
     }
+}
+
+/// "Meu trabalho" da conta conectada ao host, em todos os repositórios.
+#[tauri::command]
+async fn forge_my_work(host: String) -> Result<MyWork> {
+    let h = host.clone();
+    let stored = vault(move || crate::secrets::load(&h))
+        .await?
+        .ok_or_else(|| {
+            AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
+                .with_action("Conecte a conta do GitHub")
+        })?;
+    GitHub::new(&host, &stored.token)?.my_work().await
 }
 
 /// Repositórios da conta conectada ao host, para clonar.

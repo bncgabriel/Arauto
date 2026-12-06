@@ -13,6 +13,7 @@ import type { ForgeRepo } from './bindings/ForgeRepo';
 import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
 import type { Issue } from './bindings/Issue';
+import type { MyWork } from './bindings/MyWork';
 import type { Comparison } from './bindings/Comparison';
 import type { CreatedPull } from './bindings/CreatedPull';
 import type { MergeMethod } from './bindings/MergeMethod';
@@ -106,6 +107,7 @@ interface Commands {
     args: R & { number: number; method: MergeMethod; deleteBranch: string | null };
     result: void;
   };
+  forge_my_work: { args: { host: string }; result: MyWork };
   fetch_pull: { args: R & { remote: string; number: number }; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };

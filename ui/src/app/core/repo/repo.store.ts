@@ -21,7 +21,7 @@ export interface RecentRepo {
   provider?: ProviderKind;
 }
 
-export type RepoView = 'history' | 'issues' | 'new-issue' | 'pulls' | 'new-pull';
+export type RepoView = 'history' | 'issues' | 'new-issue' | 'pulls' | 'new-pull' | 'work';
 
 /** Arquivo selecionado no painel de alterações. */
 export interface SelectedChange {

@@ -283,3 +283,31 @@ pub struct IssueOptions {
     pub labels: Vec<Label>,
     pub milestones: Vec<Milestone>,
 }
+
+/// Item de "Meu trabalho": PR ou issue de qualquer repositório da conta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct WorkItem {
+    pub is_pull: bool,
+    /// `dono/nome`.
+    pub repo: String,
+    pub number: u32,
+    pub title: String,
+    pub author: String,
+    pub draft: bool,
+    pub url: String,
+    pub updated_at: String,
+}
+
+/// O que precisa da pessoa em todos os repositórios da conta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct MyWork {
+    pub host: String,
+    /// PRs que pedem a revisão da pessoa.
+    pub review: Vec<WorkItem>,
+    /// PRs abertos pela pessoa.
+    pub authored: Vec<WorkItem>,
+    /// Issues abertas atribuídas à pessoa.
+    pub assigned: Vec<WorkItem>,
+}
