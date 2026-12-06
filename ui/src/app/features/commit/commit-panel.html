@@ -50,7 +50,7 @@
     <div class="forge-card">
       <div class="forge-head">
         <strong>{{ f.owner }}/{{ f.name }}</strong>
-        <span class="muted">GitHub.com</span>
+        <app-provider class="muted" [kind]="githubKind(f.host)" [host]="f.host" />
       </div>
       <button type="button" class="small" (click)="openWeb()">Abrir commit no GitHub</button>
     </div>

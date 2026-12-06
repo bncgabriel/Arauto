@@ -8,6 +8,7 @@ import { CommitData } from '../../core/repo/commit-data';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 import { BranchDialogService } from '../branch/branch-dialog.service';
+import { ProviderBadge, githubKind } from '../../core/ui/provider';
 
 const RESET_TEXT: Record<ResetMode, string> = {
   soft: 'mantém as alterações no stage',
@@ -20,8 +21,10 @@ const RESET_TEXT: Record<ResetMode, string> = {
   templateUrl: './commit-panel.html',
   styleUrl: './commit-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
 })
 export class CommitPanel {
+  protected readonly githubKind = githubKind;
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);

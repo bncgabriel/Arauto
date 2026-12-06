@@ -190,6 +190,7 @@ kbd {
 
 .provider {
   justify-content: flex-start;
+  gap: 6px;
   height: 38px;
   padding: 0 14px;
   border-color: var(--border-strong);
@@ -235,4 +236,8 @@ kbd {
   .columns {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.provider .faint {
+  color: var(--text-faint);
 }

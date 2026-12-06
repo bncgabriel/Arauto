@@ -9,13 +9,13 @@ use reqwest::header;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Identificador público do app "Arauto" registrado no GitHub (OAuth App com
-/// Device Flow ligado). Pode ser trocado na compilação por
-/// `ARAUTO_GITHUB_CLIENT_ID`. Vazio: o login pelo navegador fica indisponível
-/// e só o token pessoal funciona.
+/// Identificador público do OAuth App "Arauto" no GitHub (Device Flow ligado,
+/// sem segredo de cliente). Builds próprios podem usar o seu app com
+/// `ARAUTO_GITHUB_CLIENT_ID` na compilação; vazio desliga o login pelo
+/// navegador e só o token pessoal funciona.
 pub const GITHUB_CLIENT_ID: &str = match option_env!("ARAUTO_GITHUB_CLIENT_ID") {
     Some(id) => id,
-    None => "",
+    None => "Ov23liSocRe8d8c1H4Nr",
 };
 
 /// Permissões pedidas: repositórios (clonar, push, PRs) e leitura das

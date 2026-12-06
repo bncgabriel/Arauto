@@ -34,6 +34,7 @@ import { Home } from './features/home/home';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
+import { ProviderBadge, githubKind } from './core/ui/provider';
 
 const DIFF_HEIGHT_KEY = 'arauto.diffHeight';
 
@@ -56,6 +57,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
 @Component({
   selector: 'app-root',
   imports: [
+    ProviderBadge,
     GraphView,
     Sidebar,
     ChangesPanel,
@@ -78,6 +80,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
   },
 })
 export class App {
+  protected readonly githubKind = githubKind;
   private readonly ipc = inject(IpcService);
   private readonly jobs = inject(JobsStore);
   private readonly dialogs = inject(DialogService);

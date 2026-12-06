@@ -6,6 +6,7 @@ import type { ForgeRepo } from '../ipc/bindings/ForgeRepo';
 import type { RepoStatus } from '../ipc/bindings/RepoStatus';
 import type { RepoSummary } from '../ipc/bindings/RepoSummary';
 import { IpcError, IpcService } from '../ipc/ipc.service';
+import { type ProviderKind, asProviderKind, githubKind } from '../ui/provider';
 
 const RECENT_KEY = 'arauto.recentRepos';
 const SESSION_KEY = 'arauto.session';
@@ -17,7 +18,7 @@ export interface RecentRepo {
   name: string;
   /** Quando foi aberto pela última vez (ms desde 1970). */
   openedAt: number;
-  provider?: string;
+  provider?: ProviderKind;
 }
 
 /** Arquivo selecionado no painel de alterações. */
@@ -32,7 +33,7 @@ export interface RepoTab {
   path: string;
   name: string;
   /** Provedor detectado pelos remotos (ex.: GitHub), se já conhecido. */
-  provider?: string;
+  provider?: ProviderKind;
   /** Última situação vista: branch, arquivos alterados e commits para baixar. */
   branch?: string;
   changes?: number;
@@ -242,7 +243,8 @@ export class RepoStore {
       this.tabs.update((t) => [...t, { path: opened.path, name: opened.name }]);
     }
     await Promise.all([this.reloadStatus(), this.loadForge(opened.id)]);
-    const provider = this.forge() ? 'GitHub.com' : undefined;
+    const forge = this.forge();
+    const provider = forge ? githubKind(forge.host) : undefined;
     this.tabs.update((t) => t.map((x) => (x.path === opened.path ? { ...x, provider } : x)));
     this.remember(opened.path, opened.name, provider);
   }
@@ -289,7 +291,7 @@ export class RepoStore {
     }
   }
 
-  private remember(path: string, name: string, provider?: string): void {
+  private remember(path: string, name: string, provider?: ProviderKind): void {
     const previous = this.recent().find((r) => r.path === path);
     const entry: RecentRepo = {
       path,
@@ -320,7 +322,14 @@ function loadRecent(): RecentRepo[] {
       }
       if (item && typeof item === 'object' && typeof (item as RecentRepo).path === 'string') {
         const r = item as RecentRepo;
-        return [{ ...r, name: r.name || r.path, openedAt: Number(r.openedAt) || 0 }];
+        return [
+          {
+            ...r,
+            name: r.name || r.path,
+            openedAt: Number(r.openedAt) || 0,
+            provider: asProviderKind(r.provider),
+          },
+        ];
       }
       return [];
     });

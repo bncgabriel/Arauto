@@ -14,6 +14,7 @@ import type { AccountRepo } from '../../core/ipc/bindings/AccountRepo';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { RepoStore } from '../../core/repo/repo.store';
 import { laneFor, relativeTime } from '../../core/ui/format';
+import { ProviderBadge } from '../../core/ui/provider';
 
 const BASE_KEY = 'arauto.cloneBase';
 
@@ -35,6 +36,7 @@ export function repoNameFromUrl(url: string): string {
   templateUrl: './clone-dialog.html',
   styleUrl: './clone-dialog.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
   host: { '(document:keydown.escape)': 'closed.emit()' },
 })
 export class CloneDialog {

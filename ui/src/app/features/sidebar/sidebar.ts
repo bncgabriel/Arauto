@@ -14,18 +14,21 @@ import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
+import { ProviderBadge, githubKind } from '../../core/ui/provider';
 
 @Component({
   selector: 'app-sidebar',
   templateUrl: './sidebar.html',
   styleUrl: './sidebar.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
   host: {
     '(document:click)': 'menu.set(undefined)',
     '(document:keydown.escape)': 'menu.set(undefined)',
   },
 })
 export class Sidebar {
+  protected readonly githubKind = githubKind;
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);

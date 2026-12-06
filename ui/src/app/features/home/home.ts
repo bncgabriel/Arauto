@@ -5,6 +5,7 @@ import type { AppInfo } from '../../core/ipc/bindings/AppInfo';
 import { RepoStore } from '../../core/repo/repo.store';
 import { SettingsStore } from '../../core/settings/settings.store';
 import { laneFor, relativeDay, shortPath } from '../../core/ui/format';
+import { ProviderBadge } from '../../core/ui/provider';
 
 /** Tela inicial: abrir, clonar, criar, recentes e contas. */
 @Component({
@@ -12,6 +13,7 @@ import { laneFor, relativeDay, shortPath } from '../../core/ui/format';
   templateUrl: './home.html',
   styleUrl: './home.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
 })
 export class Home {
   protected readonly store = inject(RepoStore);

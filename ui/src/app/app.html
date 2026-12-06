@@ -535,7 +535,10 @@
       }
     }
     @if (store.forge(); as f) {
-      <span>GitHub.com · {{ store.account() ? 'conectado' : 'não conectado' }}</span>
+      <span
+        ><app-provider [kind]="githubKind(f.host)" [host]="f.host" [size]="12" /> ·
+        {{ store.account() ? 'conectado' : 'não conectado' }}</span
+      >
     }
     @if (store.repo(); as r) {
       <span class="faint">{{ r.total_commits }} commits</span>

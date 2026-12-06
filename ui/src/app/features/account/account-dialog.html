@@ -8,50 +8,55 @@
   <div class="split">
     <div class="steps">
       <fieldset>
-        <legend>1. Provedor</legend>
-        <div class="options two">
-          <label class="option" [class.on]="true"
-            ><input type="radio" name="prov" checked />GitHub</label
-          >
+        <legend>1. Onde está sua conta</legend>
+        <div class="options three">
+          <label class="option" [class.on]="hosting() === 'cloud'"
+            ><input
+              type="radio"
+              name="host"
+              [checked]="hosting() === 'cloud'"
+              (change)="setHosting('cloud')" /><app-provider kind="github"
+          /></label>
           <label class="option disabled" title="Em breve"
-            ><input type="radio" name="prov" disabled />GitLab
+            ><input type="radio" name="host" disabled /><app-provider kind="gitlab" />
             <span class="soon">em breve</span></label
+          >
+          <label class="option" [class.on]="hosting() === 'server'"
+            ><input
+              type="radio"
+              name="host"
+              [checked]="hosting() === 'server'"
+              (change)="setHosting('server')"
+            />Self-Hosted ou Dedicated</label
           >
         </div>
       </fieldset>
 
-      <fieldset>
-        <legend>2. Onde está hospedado</legend>
-        <label class="check"
-          ><input
-            type="radio"
-            name="host"
-            [checked]="hosting() === 'cloud'"
-            (change)="setHosting('cloud')"
-          />GitHub.com</label
-        >
-        <label class="check"
-          ><input
-            type="radio"
-            name="host"
-            [checked]="hosting() === 'server'"
-            (change)="setHosting('server')"
-          />GitHub Enterprise Server</label
-        >
-        @if (hosting() === 'server') {
+      @if (hosting() === 'server') {
+        <fieldset>
+          <legend>2. Qual você usa</legend>
+          <div class="options two">
+            <label class="option on"
+              ><input type="radio" name="server" checked /><app-provider kind="github-server"
+            /></label>
+            <label class="option disabled" title="Em breve"
+              ><input type="radio" name="server" disabled /><app-provider kind="gitlab-server" />
+              <span class="soon">em breve</span></label
+            >
+          </div>
           <input
             class="text-input mono"
             type="url"
-            aria-label="URL da instância"
+            aria-label="Endereço da instância"
             placeholder="https://github.suaempresa.com"
             [value]="serverUrl()"
             (input)="serverUrl.set($any($event.target).value)"
           />
-        }
-      </fieldset>
+        </fieldset>
+      }
 
       <fieldset>
-        <legend>3. Como entrar</legend>
+        <legend>{{ hosting() === 'server' ? 3 : 2 }}. Como entrar</legend>
         <label
           class="option tall"
           [class.on]="method() === 'browser'"
@@ -75,7 +80,7 @@
               @if (browserAvailable()) {
                 Você confirma um código na página do GitHub. Sem token para criar.
               } @else if (hosting() === 'server') {
-                Por enquanto só no GitHub.com.
+                Por enquanto só no GitHub (github.com).
               } @else {
                 Ainda não disponível nesta versão: falta registrar o Arauto no GitHub.
               }

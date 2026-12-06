@@ -196,7 +196,11 @@
     @if (store.account(); as a) {
       <div class="account">
         <span class="online" aria-hidden="true"></span>
-        <span class="label">GitHub.com</span>
+        <app-provider
+          class="label"
+          [kind]="githubKind(store.forge()?.host)"
+          [host]="store.forge()?.host"
+        />
         <span class="state">{{ a.login }}</span>
         <button
           type="button"
@@ -211,7 +215,11 @@
     } @else if (store.forge()) {
       <div class="account">
         <span class="offline" aria-hidden="true"></span>
-        <span class="label">GitHub.com</span>
+        <app-provider
+          class="label"
+          [kind]="githubKind(store.forge()?.host)"
+          [host]="store.forge()?.host"
+        />
         <span class="state">não conectado</span>
       </div>
     }

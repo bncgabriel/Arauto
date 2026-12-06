@@ -47,7 +47,7 @@
       <div class="table">
         <div class="tr">
           <span class="online" [class.off]="!accounts.github()" aria-hidden="true"></span>
-          <span class="grow">GitHub.com</span>
+          <app-provider class="grow" kind="github" />
           @if (accounts.github(); as a) {
             <span class="muted">{{ a.login }}</span>
             <button type="button" class="small" (click)="accounts.disconnect('github.com')">

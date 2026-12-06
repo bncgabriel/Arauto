@@ -27,7 +27,9 @@
     @if (tab() === 'accounts') {
       @if (accounts.github()) {
         <div class="chips">
-          <button type="button" class="chip" aria-pressed="true">GitHub.com</button>
+          <button type="button" class="chip" aria-pressed="true">
+            <app-provider kind="github" [size]="12" />
+          </button>
         </div>
         <input
           class="text-input"
@@ -56,7 +58,9 @@
               <span class="dot" [style.background]="lane(r.full_name)" aria-hidden="true"></span>
               <span class="option-text">
                 <span class="option-name">{{ r.full_name }}</span>
-                <span class="option-meta">GitHub.com · {{ visibility(r.visibility) }}</span>
+                <span class="option-meta"
+                  ><app-provider kind="github" [size]="11" /> · {{ visibility(r.visibility) }}</span
+                >
               </span>
               <span class="option-when">{{ updated(r.updated_at) }}</span>
             </button>

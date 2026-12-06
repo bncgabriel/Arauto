@@ -41,8 +41,11 @@
             <span class="recent-text">
               <span class="recent-name">{{ r.name }}</span>
               <span class="recent-path"
-                >{{ short(r.path) }}{{ r.provider ? ' · ' + r.provider : '' }}</span
-              >
+                >{{ short(r.path) }}
+                @if (r.provider; as p) {
+                  · <app-provider [kind]="p" [size]="11" />
+                }
+              </span>
             </span>
             @if (r.openedAt) {
               <span class="recent-when">{{ when(r.openedAt) }}</span>
@@ -77,18 +80,20 @@
       @if (accounts.github(); as a) {
         <div class="connected">
           <span class="online" aria-hidden="true"></span>
-          <span>GitHub.com · {{ a.login }}</span>
+          <span><app-provider kind="github" /> · {{ a.login }}</span>
           <button type="button" class="small ghost" (click)="accounts.disconnect('github.com')">
             Desconectar
           </button>
         </div>
       } @else {
         <button type="button" class="provider" (click)="accounts.connect('github.com')">
-          GitHub.com
+          <app-provider kind="github" />
+          <span class="faint">ou Self-Hosted</span>
         </button>
       }
       <button type="button" class="provider" disabled title="Em breve">
-        GitLab.com, Self-Managed ou Dedicated <span class="soon">em breve</span>
+        <app-provider kind="gitlab" />
+        <span class="faint">ou Self-Managed</span> <span class="soon">em breve</span>
       </button>
       <span class="hint">Dá para pular e conectar depois em Configurações.</span>
     </section>

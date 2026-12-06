@@ -11,6 +11,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { AccountsStore, GITHUB_HOST } from '../../core/forge/accounts.store';
 import type { DeviceCode } from '../../core/ipc/bindings/DeviceCode';
 import { IpcError, IpcService } from '../../core/ipc/ipc.service';
+import { ProviderBadge } from '../../core/ui/provider';
 
 type Method = 'browser' | 'token';
 
@@ -20,13 +21,14 @@ type Method = 'browser' | 'token';
   templateUrl: './account-dialog.html',
   styleUrl: './account-dialog.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
   host: { '(document:keydown.escape)': 'cancel()' },
 })
 export class AccountDialog {
   private readonly ipc = inject(IpcService);
   protected readonly accounts = inject(AccountsStore);
 
-  /** github.com ou o endereço de um GitHub Enterprise Server. */
+  /** github.com ou uma instância própria (Self-Hosted ou Dedicated). */
   protected readonly hosting = signal<'cloud' | 'server'>(
     (this.accounts.request()?.host ?? GITHUB_HOST) === GITHUB_HOST ? 'cloud' : 'server',
   );
@@ -55,7 +57,7 @@ export class AccountDialog {
     }
   });
 
-  /** O navegador só funciona no GitHub.com, onde o app está registrado. */
+  /** O navegador só funciona no github.com, onde o app está registrado. */
   protected readonly browserAvailable = computed(
     () => this.accounts.browserLogin() && this.hosting() === 'cloud',
   );

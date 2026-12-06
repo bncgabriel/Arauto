@@ -17,6 +17,7 @@ import {
   SettingsStore,
   suggestedKey,
 } from '../../core/settings/settings.store';
+import { ProviderBadge } from '../../core/ui/provider';
 
 export type SettingsSection = 'geral' | 'contas' | 'branches' | 'atalhos';
 
@@ -39,6 +40,7 @@ const SHORTCUTS: [string, string][] = [
   templateUrl: './settings-page.html',
   styleUrl: './settings-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ProviderBadge],
   host: { '(document:keydown.escape)': 'closed.emit()' },
 })
 export class SettingsPage {
