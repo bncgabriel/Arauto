@@ -187,6 +187,31 @@ async fn conflict_resolved_then_continue() {
 }
 
 #[tokio::test]
+async fn remote_urls_lists_names_and_urls() {
+    let (_d, git, p) = setup().await;
+    assert!(remote_urls(&git, &p).await.unwrap().is_empty());
+    git.write(
+        &p,
+        &["remote", "add", "origin", "https://github.com/a/b.git"],
+    )
+    .await
+    .unwrap();
+    git.write(
+        &p,
+        &["remote", "add", "outro.nome", "git@gitlab.com:c/d.git"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        remote_urls(&git, &p).await.unwrap(),
+        [
+            ("origin".to_owned(), "https://github.com/a/b.git".to_owned()),
+            ("outro.nome".to_owned(), "git@gitlab.com:c/d.git".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn merge_into_switches_and_creates_merge_commit() {
     let (_d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "1\n", "base").await;

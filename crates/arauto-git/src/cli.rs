@@ -40,6 +40,9 @@ pub struct RunOpts<'a> {
 pub struct GitCli {
     program: PathBuf,
     version: GitVersion,
+    /// Ajudante de credencial do app, usado só nos comandos de rede. Vai
+    /// depois dos ajudantes que o usuário já configurou: eles têm prioridade.
+    credential_helper: Option<String>,
 }
 
 impl GitCli {
@@ -72,11 +75,22 @@ impl GitCli {
             )
             .with_action("Atualize o Git e reinicie o Arauto"));
         }
-        Ok(Self { program, version })
+        Ok(Self {
+            program,
+            version,
+            credential_helper: None,
+        })
     }
 
     pub fn version(&self) -> GitVersion {
         self.version
+    }
+
+    /// Valor de `credential.helper` acrescentado aos comandos de rede
+    /// (ex.: `!'/caminho/arauto' --git-credential`).
+    pub fn with_credential_helper(mut self, helper: Option<String>) -> Self {
+        self.credential_helper = helper;
+        self
     }
 
     /// Comando de leitura: não pega locks opcionais.
@@ -137,6 +151,13 @@ impl GitCli {
         ctx: &JobContext,
     ) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
+        if let Some(helper) = &self.credential_helper {
+            // Configuração de linha de comando é acrescentada à lista de
+            // ajudantes, não a substitui.
+            cmd.env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "credential.helper")
+                .env("GIT_CONFIG_VALUE_0", helper);
+        }
         cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -304,10 +325,45 @@ fn finish(
     } else {
         detail
     };
+    if let Some(err) = auth_error(&detail) {
+        return Err(err);
+    }
     Err(AppError::new(
         ErrorCode::GitFailed,
         format!("git {sub} falhou: {detail}"),
     ))
+}
+
+/// Falta de credencial ou credencial recusada, com o que fazer.
+fn auth_error(detail: &str) -> Option<AppError> {
+    let https = [
+        "could not read Username",
+        "could not read Password",
+        "terminal prompts disabled",
+        "Authentication failed",
+        "Invalid username or token",
+        "Invalid username or password",
+    ];
+    if https.iter().any(|p| detail.contains(p)) {
+        return Some(
+            AppError::new(
+                ErrorCode::Auth,
+                "O servidor pediu login e não havia credencial válida",
+            )
+            .with_action(
+                "Conecte sua conta do GitHub no Arauto (botão Conectar GitHub) ou configure um gerenciador de credenciais do git",
+            ),
+        );
+    }
+    if detail.contains("Permission denied (publickey")
+        || detail.contains("Host key verification failed")
+    {
+        return Some(
+            AppError::new(ErrorCode::Auth, "O servidor SSH recusou a conexão")
+                .with_action("Confira se sua chave SSH está carregada no agente (ssh-add) e cadastrada no servidor"),
+        );
+    }
+    None
 }
 
 fn join_err(e: tokio::task::JoinError) -> AppError {
@@ -621,6 +677,19 @@ mod tests {
             .output()
             .unwrap();
         assert!(marker.exists(), "o controle deveria ter executado o filtro");
+    }
+
+    #[test]
+    fn auth_failures_have_their_own_code() {
+        let e = auth_error(
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+        )
+        .unwrap();
+        assert_eq!(e.code, ErrorCode::Auth);
+        assert!(e.action.unwrap().contains("Conectar GitHub"));
+        let e = auth_error("git@github.com: Permission denied (publickey).").unwrap();
+        assert!(e.action.unwrap().contains("ssh-add"));
+        assert!(auth_error("CONFLICT (content): Merge conflict in a.txt").is_none());
     }
 
     /// Nem o filtro clean configurado no repositório roda numa leitura.

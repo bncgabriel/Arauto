@@ -442,5 +442,30 @@ pub async fn remotes(git: &GitCli, repo: &Path) -> Result<Vec<String>, AppError>
         .collect())
 }
 
+/// Remotos com suas URLs de fetch, na ordem da configuração.
+pub async fn remote_urls(git: &GitCli, repo: &Path) -> Result<Vec<(String, String)>, AppError> {
+    let out = git
+        .run(
+            repo,
+            &["config", "--get-regexp", r"^remote\..*\.url$"],
+            RunOpts {
+                // 1 = nenhum remoto.
+                ok_codes: &[1],
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(out
+        .stdout_str()
+        .lines()
+        .filter_map(|l| {
+            let (key, url) = l.split_once(' ')?;
+            let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+            Some((name.to_owned(), url.to_owned()))
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests;

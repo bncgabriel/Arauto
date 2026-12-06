@@ -30,6 +30,26 @@
       </button>
       <button type="button" (click)="stash()" [disabled]="!store.changeCount()">Stash</button>
       <button type="button" (click)="newBranch()">Nova branch</button>
+      @if (store.forge(); as f) {
+        @if (store.account(); as a) {
+          <button
+            type="button"
+            class="account"
+            (click)="disconnectGitHub()"
+            [title]="'Conectado ao GitHub como ' + a.login + '. Clique para desconectar.'"
+          >
+            {{ a.login }}
+          </button>
+        } @else {
+          <button
+            type="button"
+            (click)="connectGitHub()"
+            [title]="'Conectar ao GitHub para ' + f.owner + '/' + f.name"
+          >
+            Conectar GitHub
+          </button>
+        }
+      }
       <form class="search" (submit)="search($event)">
         <input
           id="search"
@@ -155,6 +175,11 @@
   <footer class="statusbar" aria-live="polite">
     @if (store.error(); as e) {
       <span class="error" role="alert">{{ e }}</span>
+      @if (store.errorCode() === 'auth' && store.forge() && !store.account()) {
+        <button type="button" class="small primary" (click)="connectGitHub()">
+          Conectar GitHub
+        </button>
+      }
       <button type="button" class="small" (click)="store.error.set(undefined)">Fechar</button>
     } @else if (progress(); as p) {
       <span>{{ p }}</span>

@@ -1,5 +1,8 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 
+import type { ErrorCode } from '../ipc/bindings/ErrorCode';
+import type { ForgeAccount } from '../ipc/bindings/ForgeAccount';
+import type { ForgeRepo } from '../ipc/bindings/ForgeRepo';
 import type { RepoStatus } from '../ipc/bindings/RepoStatus';
 import type { RepoSummary } from '../ipc/bindings/RepoSummary';
 import { IpcError, IpcService } from '../ipc/ipc.service';
@@ -33,6 +36,12 @@ export class RepoStore {
 
   readonly busy = signal(false);
   readonly error = signal<string | undefined>(undefined);
+  /** Categoria do último erro (ex.: `auth` oferece conectar a conta). */
+  readonly errorCode = signal<ErrorCode | undefined>(undefined);
+  /** Repositório no GitHub ligado a um remoto, se houver. */
+  readonly forge = signal<ForgeRepo | undefined>(undefined);
+  /** Conta conectada ao host de {@link forge}. */
+  readonly account = signal<ForgeAccount | undefined>(undefined);
   readonly recent = signal<string[]>(loadRecent());
 
   readonly currentBranch = computed(() => this.status()?.working.branch);
@@ -56,10 +65,17 @@ export class RepoStore {
   async run<T>(action: () => Promise<T>): Promise<T | undefined> {
     this.busy.set(true);
     this.error.set(undefined);
+    this.errorCode.set(undefined);
     try {
       return await action();
     } catch (e) {
-      this.error.set(e instanceof IpcError ? e.message : String(e));
+      if (e instanceof IpcError) {
+        const { message, action: hint, code } = e.error;
+        this.error.set(hint ? `${message}\n${hint}` : message);
+        this.errorCode.set(code);
+      } else {
+        this.error.set(String(e));
+      }
       return undefined;
     } finally {
       this.busy.set(false);
@@ -83,6 +99,8 @@ export class RepoStore {
     if (r) void this.ipc.call('repo_close', { repo: r.id });
     this.repo.set(undefined);
     this.status.set(undefined);
+    this.forge.set(undefined);
+    this.account.set(undefined);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
   }
@@ -126,7 +144,23 @@ export class RepoStore {
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
     this.remember(opened.path);
-    await this.reloadStatus();
+    await Promise.all([this.reloadStatus(), this.loadForge(opened.id)]);
+  }
+
+  /** Detecta o GitHub pelos remotos e lê a conta guardada (sem rede). */
+  async loadForge(repo: number): Promise<void> {
+    try {
+      const forge = (await this.ipc.call('repo_forge', { repo })) ?? undefined;
+      this.forge.set(forge);
+      this.account.set(
+        forge
+          ? ((await this.ipc.call('forge_account', { host: forge.host })) ?? undefined)
+          : undefined,
+      );
+    } catch {
+      // Sem cofre de senhas ou sem remoto: o app funciona sem a conta.
+      this.account.set(undefined);
+    }
   }
 
   private remember(path: string): void {

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
+use arauto_forge::{ForgeAccount, ForgeRepo, GitHub, parse_remote};
 use arauto_git::GitCli;
 use arauto_git::diff::{self, FileDiff, HunkAction};
 use arauto_git::ops::{self, ResetMode, StashAction};
@@ -72,6 +73,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         fetch,
         pull,
         push,
+        repo_forge,
+        forge_account,
+        forge_login,
+        forge_logout,
     ]
 }
 
@@ -559,4 +564,59 @@ mod tests {
         assert_eq!(user_path("/tmp/~x"), PathBuf::from("/tmp/~x"));
         assert_eq!(user_path("~outro/x"), PathBuf::from("~outro/x"));
     }
+}
+
+// --- Conta no GitHub ---
+
+/// Repositório no GitHub ligado a um remoto (`origin` primeiro), se houver.
+#[tauri::command]
+async fn repo_forge(state: State<'_, AppState>, repo: u32) -> Result<Option<ForgeRepo>> {
+    let root = state.session(repo)?.path().to_owned();
+    let mut remotes = ops::remote_urls(&state.git()?, &root).await?;
+    remotes.sort_by_key(|(name, _)| name != "origin");
+    Ok(remotes.into_iter().find_map(|(name, url)| {
+        let r = parse_remote(&url).filter(|r| r.is_github())?;
+        Some(ForgeRepo {
+            web_url: format!("https://{}/{}/{}", r.host, r.owner, r.name),
+            host: r.host,
+            owner: r.owner,
+            name: r.name,
+            remote: name,
+        })
+    }))
+}
+
+/// O cofre do sistema pode bloquear (pedir para desbloquear): fora da thread do IPC.
+async fn vault<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(internal)?
+}
+
+/// Conta conectada ao host, sem consultar a rede.
+#[tauri::command]
+async fn forge_account(host: String) -> Result<Option<ForgeAccount>> {
+    let stored = vault(move || crate::secrets::load(&host).map(|a| a.map(|a| (host, a)))).await?;
+    Ok(stored.map(|(host, a)| ForgeAccount {
+        host,
+        login: a.login,
+        name: None,
+    }))
+}
+
+/// Valida o token no GitHub e, se ele vale, guarda no cofre do sistema.
+#[tauri::command]
+async fn forge_login(host: String, token: String) -> Result<ForgeAccount> {
+    let account = GitHub::new(&host, &token)?.user().await?;
+    let stored = crate::secrets::StoredAccount {
+        login: account.login.clone(),
+        token: token.trim().to_owned(),
+    };
+    vault(move || crate::secrets::save(&host, &stored)).await?;
+    Ok(account)
+}
+
+#[tauri::command]
+async fn forge_logout(host: String) -> Result<()> {
+    vault(move || crate::secrets::delete(&host)).await
 }

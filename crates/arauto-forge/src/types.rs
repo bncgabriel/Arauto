@@ -1,0 +1,124 @@
+//! Tipos neutros de provedor que atravessam o IPC.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Repositório no provedor, detectado a partir de um remoto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct ForgeRepo {
+    pub host: String,
+    pub owner: String,
+    pub name: String,
+    /// Remoto local que aponta para ele (ex.: `origin`).
+    pub remote: String,
+    pub web_url: String,
+}
+
+/// Conta conectada a um host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct ForgeAccount {
+    pub host: String,
+    pub login: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PrState {
+    Open,
+    Closed,
+    Merged,
+}
+
+/// Linha da lista de pull requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PullRequest {
+    pub number: u32,
+    pub title: String,
+    pub author: String,
+    /// Branch de origem.
+    pub head: String,
+    /// Branch de destino.
+    pub base: String,
+    /// A branch de origem está neste mesmo repositório (não é de um fork).
+    pub same_repo: bool,
+    pub draft: bool,
+    pub state: PrState,
+    pub url: String,
+    /// ISO 8601, como a API devolve.
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PrReview {
+    pub author: String,
+    /// APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED.
+    pub state: String,
+    pub body: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PrComment {
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+}
+
+/// Arquivo alterado com o patch como a API devolve (só os hunks).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrFile {
+    pub filename: String,
+    pub previous_filename: Option<String>,
+    pub status: String,
+    pub patch: Option<String>,
+}
+
+/// Detalhes de um pull request. Os arquivos vêm à parte (`PrFile`), para a
+/// camada de cima convertê-los no mesmo formato de diff do resto do app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrDetails {
+    pub pr: PullRequest,
+    pub body: String,
+    pub head_sha: String,
+    /// `None` enquanto o GitHub ainda calcula.
+    pub mergeable: Option<bool>,
+    /// clean, dirty (conflito), blocked, behind, unstable, unknown, draft.
+    pub mergeable_state: String,
+    pub commits: u32,
+    pub additions: u32,
+    pub deletions: u32,
+    pub changed_files: u32,
+    pub reviews: Vec<PrReview>,
+    pub comments: Vec<PrComment>,
+    pub files: Vec<PrFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReviewEvent {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MergeMethod {
+    /// Merge commit: o histórico mostra a branch saindo e voltando.
+    Merge,
+    Squash,
+    Rebase,
+}

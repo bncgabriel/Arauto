@@ -10,6 +10,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 arauto-core = { path = "crates/arauto-core" }
+arauto-forge = { path = "crates/arauto-forge" }
 arauto-git = { path = "crates/arauto-git" }
 arauto-graph = { path = "crates/arauto-graph" }
 arauto-repo = { path = "crates/arauto-repo" }

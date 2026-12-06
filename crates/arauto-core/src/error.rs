@@ -15,6 +15,12 @@ pub enum ErrorCode {
     Cache,
     Cancelled,
     Io,
+    /// Sem conexão, DNS, TLS ou tempo esgotado ao falar com o GitHub/GitLab.
+    Network,
+    /// Token ausente, inválido, expirado ou sem permissão.
+    Auth,
+    /// A API do GitHub/GitLab recusou a operação.
+    Forge,
     Internal,
 }
 

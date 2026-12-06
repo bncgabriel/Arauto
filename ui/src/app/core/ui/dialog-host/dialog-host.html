@@ -13,6 +13,11 @@
     @if (d.message) {
       <p class="message">{{ d.message }}</p>
     }
+    @if (d.help) {
+      <p class="help">
+        <button type="button" class="link" (click)="openHelp(d.help)">{{ d.help }}</button>
+      </p>
+    }
     @for (f of d.fields; track $index) {
       <label [for]="'dlg-field-' + $index">
         <span>{{ f.label }}</span>
@@ -28,7 +33,8 @@
           <input
             data-field
             [id]="'dlg-field-' + $index"
-            type="text"
+            [type]="f.secret ? 'password' : 'text'"
+            [attr.autocomplete]="f.secret ? 'off' : null"
             [value]="f.value ?? ''"
             [placeholder]="f.placeholder ?? ''"
           />
