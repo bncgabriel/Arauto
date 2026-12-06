@@ -1,11 +1,36 @@
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
+  font-size: 13px;
+}
+
+.photos-ask {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.photos-ask span {
+  flex: 1;
+  color: var(--text-muted);
+}
+
+.photos-ask strong {
+  margin-right: 6px;
+  color: var(--text);
 }
 
 .scroller {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -14,10 +39,12 @@
   position: relative;
 }
 
-/* O canvas acompanha a rolagem e cobre só a área visível. */
+/* O canvas acompanha a rolagem, cobre só a área visível e fica por cima do
+   fundo das linhas. */
 .lanes {
   position: sticky;
   top: 0;
+  z-index: 1;
   display: block;
   pointer-events: none;
 }
@@ -25,16 +52,13 @@
 .row {
   position: absolute;
   left: 0;
-  right: 0;
+  right: 8px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding-right: 12px;
-  font-size: 13px;
+  gap: 12px;
+  border-radius: 8px;
+  color: var(--text);
   white-space: nowrap;
-}
-
-.row {
   cursor: default;
 }
 
@@ -46,50 +70,88 @@
   background: var(--selection);
 }
 
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.avatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-raised);
+}
+
+.initials {
+  display: grid;
+  place-items: center;
+  background: var(--lane);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .row.head .summary {
   font-weight: 600;
 }
 
-.ref.current {
-  background: var(--lane-0);
-  color: #fff;
-}
-
-.summary {
-  flex: 1;
-  min-width: 0;
+.meta {
   overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
   text-overflow: ellipsis;
 }
 
+/* Branch ou tag como pílula na cor da lane. */
 .ref {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--surface-raised);
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.author {
-  width: 140px;
+  flex: none;
+  max-width: 180px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-muted);
-}
-
-.date {
-  width: 96px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.sha {
-  width: 64px;
-  color: var(--text-muted);
-  font-family: ui-monospace, monospace;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--lane) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lane) 18%, transparent);
+  color: var(--text);
   font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.ref.current {
+  border-color: var(--lane);
+  background: color-mix(in srgb, var(--lane) 35%, transparent);
+  font-weight: 600;
+}
+
+.ref.tag {
+  border-style: dashed;
+}
+
+.ref-icon {
+  margin-right: 2px;
+  opacity: 0.8;
 }
 
 .ref.draggable {
@@ -97,6 +159,38 @@
 }
 
 .ref.drop-target {
-  outline: 1px dashed var(--lane-0);
+  outline: 2px dashed var(--accent);
   outline-offset: 1px;
+}
+
+.sha {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+}
+
+.sha code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.copy {
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  opacity: 0;
+}
+
+.row:hover .copy,
+.row.selected .copy,
+.copy:focus-visible {
+  opacity: 1;
 }

@@ -1,3 +1,15 @@
+@if (avatars.choice() === undefined) {
+  <div class="photos-ask" role="region" aria-label="Fotos dos autores">
+    <span>
+      <strong>Mostrar fotos dos autores?</strong>
+      As fotos vêm do GitHub: o Arauto envia a ele o email de cada autor do histórico.
+    </span>
+    <button type="button" class="primary small" (click)="avatars.choose(true)">
+      Mostrar fotos
+    </button>
+    <button type="button" class="small" (click)="avatars.choose(false)">Agora não</button>
+  </div>
+}
 <div class="scroller" #scroller (scroll)="onScroll($event)">
   <div class="spacer" [style.height.px]="totalHeight()">
     <canvas
@@ -7,41 +19,80 @@
       [style.height.px]="viewportHeight()"
     ></canvas>
     @for (item of visibleRows(); track item.index) {
+      @let row = item.row;
+      @let refs = refsOf(row);
       <div
         class="row"
         role="button"
         tabindex="0"
-        [class.selected]="item.row.id === store.selectedCommit()"
-        [class.head]="item.row.id === repo().head"
-        (click)="select(item.row.id)"
-        (keydown.enter)="select(item.row.id)"
+        [style.--lane]="laneColor(row)"
+        [class.selected]="row.id === store.selectedCommit()"
+        [class.head]="row.id === repo().head"
+        (click)="select(row.id)"
+        (keydown.enter)="select(row.id)"
         [style.top.px]="item.index * rowHeight"
         [style.height.px]="rowHeight"
         [style.padding-left.px]="graphWidth() + 8"
       >
-        <span class="summary">
-          @for (ref of item.row.refs; track ref) {
-            <span
-              class="ref"
-              [class.current]="ref === store.currentBranch() || ref === 'HEAD'"
-              [class.draggable]="drag.isBranch(ref)"
-              [class.drop-target]="drag.accepts(ref)"
-              [attr.draggable]="drag.isBranch(ref) ? 'true' : null"
-              [attr.title]="
-                drag.isLocal(ref) ? 'Arraste outra branch até aqui para fazer merge' : null
-              "
-              (dragstart)="drag.start($event, ref)"
-              (dragend)="drag.end()"
-              (dragover)="drag.over($event, ref)"
-              (drop)="drag.drop($event, ref)"
-              >{{ ref }}</span
-            >
-          }
-          {{ item.row.summary }}
+        @let photo = avatars.url(row.authorEmail);
+        @if (photo) {
+          <img
+            class="avatar"
+            [src]="photo"
+            alt=""
+            loading="lazy"
+            referrerpolicy="no-referrer"
+            (error)="avatars.markFailed(row.authorEmail)"
+          />
+        } @else {
+          <span class="avatar initials" aria-hidden="true">{{ initialsOf(row.authorName) }}</span>
+        }
+        <span class="text">
+          <span class="title">
+            @for (ref of refs; track ref) {
+              <span
+                class="ref"
+                [class.tag]="!drag.isBranch(ref)"
+                [class.current]="ref === store.currentBranch()"
+                [class.draggable]="drag.isBranch(ref)"
+                [class.drop-target]="drag.accepts(ref)"
+                [attr.draggable]="drag.isBranch(ref) ? 'true' : null"
+                [title]="
+                  drag.isBranch(ref)
+                    ? ref +
+                      '\nDuplo clique: trocar para esta branch.\nArraste sobre outra branch para fazer merge.'
+                    : 'Tag ' + ref
+                "
+                (dblclick)="switchTo($event, ref)"
+                (dragstart)="drag.start($event, ref)"
+                (dragend)="drag.end()"
+                (dragover)="drag.over($event, ref)"
+                (drop)="drag.drop($event, ref)"
+              >
+                <span class="ref-icon" aria-hidden="true">{{
+                  drag.isBranch(ref) ? '⎇' : '◆'
+                }}</span>
+                {{ ref }}
+              </span>
+            }
+            <span class="summary">{{ row.summary }}</span>
+          </span>
+          <span class="meta" [title]="fullDate(row.authorTime)">
+            {{ row.authorName }} • {{ relativeDate(row.authorTime) }}
+          </span>
         </span>
-        <span class="author">{{ item.row.authorName }}</span>
-        <span class="date">{{ formatDate(item.row.authorTime) }}</span>
-        <span class="sha">{{ item.row.id.slice(0, 7) }}</span>
+        <span class="sha">
+          <code>{{ row.id.slice(0, 7) }}</code>
+          <button
+            type="button"
+            class="copy"
+            [attr.aria-label]="'Copiar SHA ' + row.id"
+            [title]="copied() === row.id ? 'Copiado!' : 'Copiar SHA completo'"
+            (click)="copySha($event, row.id)"
+          >
+            {{ copied() === row.id ? '✓' : '⧉' }}
+          </button>
+        </span>
       </div>
     }
   </div>

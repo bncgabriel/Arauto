@@ -283,6 +283,101 @@ pub async fn file_diff(
     }))
 }
 
+/// Tamanho de um commit em relação ao primeiro pai, para a coluna de alterações.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct CommitStat {
+    pub id: String,
+    pub files: u32,
+    /// Linhas; arquivos binários contam só em `files`.
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// Estatísticas de vários commits num processo só (`diff-tree --stdin`).
+pub async fn commit_stats(
+    git: &GitCli,
+    repo: &Path,
+    ids: &[String],
+) -> Result<Vec<CommitStat>, AppError> {
+    let mut input = String::new();
+    for id in ids {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(AppError::new(ErrorCode::Internal, "id de commit inválido"));
+        }
+        input.push_str(id);
+        input.push('\n');
+    }
+    if input.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = git
+        .run(
+            repo,
+            &[
+                "diff-tree",
+                "--stdin",
+                "-r",
+                "--root",
+                "-m",
+                "--first-parent",
+                "--numstat",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=dirty",
+            ],
+            RunOpts {
+                stdin: Some(input.as_bytes()),
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(parse_stats(&out.stdout_str()))
+}
+
+/// Saída do `diff-tree --stdin --numstat`: uma linha com o id do commit e,
+/// abaixo, `adições<TAB>remoções<TAB>caminho` (`-` para binário).
+fn parse_stats(out: &str) -> Vec<CommitStat> {
+    let mut stats: Vec<CommitStat> = Vec::new();
+    // Com `-m`, um merge sai uma vez por pai; vale só a primeira (primeiro pai).
+    let mut skipping = false;
+    for line in out.lines() {
+        // `<id>` ou, em merge, `<id> (from <pai>)`.
+        let first = line.split(' ').next().unwrap_or("");
+        let is_id = !line.contains('\t')
+            && (first.len() == 40 || first.len() == 64)
+            && first.bytes().all(|b| b.is_ascii_hexdigit());
+        if is_id {
+            skipping = stats.iter().any(|s| s.id == first);
+            if skipping {
+                continue;
+            }
+            stats.push(CommitStat {
+                id: first.to_owned(),
+                files: 0,
+                additions: 0,
+                deletions: 0,
+            });
+            continue;
+        }
+        if skipping {
+            continue;
+        }
+        let (Some(cur), Some((add, rest))) = (stats.last_mut(), line.split_once('\t')) else {
+            continue;
+        };
+        let Some((del, _path)) = rest.split_once('\t') else {
+            continue;
+        };
+        cur.files += 1;
+        cur.additions += add.parse().unwrap_or(0);
+        cur.deletions += del.parse().unwrap_or(0);
+    }
+    stats
+}
+
 /// Mudanças de um commit em relação ao primeiro pai (ou à árvore vazia, na raiz).
 pub async fn commit_diff(
     git: &GitCli,
@@ -375,6 +470,17 @@ pub async fn apply_hunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_numstat_per_commit() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(64);
+        let out = format!("{a}\n3\t1\tsrc/x.rs\n-\t-\timg.png\n{b} (from {a})\n10\t0\tnovo.txt\n");
+        let s = parse_stats(&out);
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[0].files, s[0].additions, s[0].deletions), (2, 3, 1));
+        assert_eq!((s[1].id.len(), s[1].files, s[1].additions), (64, 1, 10));
+    }
 
     const SAMPLE: &str = "\
 diff --git a/src/a.rs b/src/a.rs

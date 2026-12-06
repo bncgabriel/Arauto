@@ -17,6 +17,7 @@ export interface GraphRow {
   authorTime: number;
   summary: string;
   authorName: string;
+  authorEmail: string;
   refs: string[];
 }
 
@@ -77,8 +78,9 @@ export function decodeWindow(buffer: ArrayBuffer): GraphWindow {
     const authorTime = i64();
     const summary = str();
     const authorName = str();
+    const authorEmail = str();
     const refs = Array.from({ length: u16() }, str);
-    rows.push({ id, lane, color, segments, authorTime, summary, authorName, refs });
+    rows.push({ id, lane, color, segments, authorTime, summary, authorName, authorEmail, refs });
   }
   if (at !== buffer.byteLength) throw new Error('janela do grafo com bytes sobrando');
   return { start, total, maxWidth, rows };

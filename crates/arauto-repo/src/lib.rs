@@ -22,6 +22,8 @@ pub struct WindowRow {
     pub row: Row,
     pub summary: String,
     pub author_name: String,
+    /// Usado para a foto do autor.
+    pub author_email: String,
     pub author_time: i64,
     /// Nomes curtos das refs que apontam para o commit (`main`, `origin/main`, `v1.0`, `HEAD`).
     pub refs: Vec<String>,
@@ -207,6 +209,7 @@ impl RepoSession {
                     row,
                     summary,
                     author_name: author.name.to_string(),
+                    author_email: author.email.to_string(),
                     author_time: author.time().map(|t| t.seconds).unwrap_or(0),
                     refs: self.refs_by_commit.get(&id).cloned().unwrap_or_default(),
                 })

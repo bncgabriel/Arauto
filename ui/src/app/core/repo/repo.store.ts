@@ -126,6 +126,32 @@ export class RepoStore {
     this.graphVersion.update((v) => v + 1);
   }
 
+  /**
+   * Troca para a branch (`git switch`). Remota: usa a local de mesmo nome se
+   * existir; senão cria uma local que a acompanha (`git switch --track`).
+   */
+  async switchBranch(name: string): Promise<void> {
+    const r = this.repo();
+    if (!r) return;
+    const refs = this.status()?.refs ?? [];
+    const local = refs.find((x) => x.kind === 'local' && x.name === name);
+    if (local) {
+      if (!local.is_head)
+        await this.run(() => this.ipc.call('checkout', { repo: r.id, branch: name }));
+      return;
+    }
+    if (!refs.some((x) => x.kind === 'remote' && x.name === name)) return;
+    const short = name.slice(name.indexOf('/') + 1);
+    const existing = refs.find((x) => x.kind === 'local' && x.name === short);
+    await this.run(() =>
+      existing
+        ? existing.is_head
+          ? Promise.resolve()
+          : this.ipc.call('checkout', { repo: r.id, branch: short })
+        : this.ipc.call('checkout_remote', { repo: r.id, branch: name }),
+    );
+  }
+
   /** Rola o grafo até o commit, se ele estiver no histórico carregado. */
   async reveal(commit: string): Promise<void> {
     const r = this.repo();

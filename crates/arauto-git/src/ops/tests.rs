@@ -212,6 +212,38 @@ async fn remote_urls_lists_names_and_urls() {
 }
 
 #[tokio::test]
+async fn commit_stats_count_files_and_lines_including_merges() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n2\n", "base").await;
+    create_branch(&git, &p, "f", "HEAD", true).await.unwrap();
+    commit_file(&git, &p, "b.txt", "x\n", "na f").await;
+    checkout(&git, &p, "main").await.unwrap();
+    commit_file(&git, &p, "a.txt", "1\n3\n", "na main").await;
+    merge_into(&git, &p, "main", "f", true).await.unwrap();
+    let ids: Vec<String> = git
+        .read(&p, &["rev-list", "--topo-order", "HEAD"])
+        .await
+        .unwrap()
+        .stdout_str()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let stats = crate::diff::commit_stats(&git, &p, &ids).await.unwrap();
+    assert_eq!(stats.len(), ids.len());
+    let by_id = |i: usize| stats.iter().find(|s| s.id == ids[i]).unwrap();
+    // Merge contra o primeiro pai: traz o b.txt da branch f.
+    assert_eq!((by_id(0).files, by_id(0).additions), (1, 1));
+    // Raiz: tudo é adição.
+    let root = by_id(ids.len() - 1);
+    assert_eq!((root.files, root.additions, root.deletions), (1, 2, 0));
+    assert!(
+        crate::diff::commit_stats(&git, &p, &["--help".into()])
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn merge_into_switches_and_creates_merge_commit() {
     let (_d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "1\n", "base").await;

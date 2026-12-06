@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
 use arauto_forge::{ForgeAccount, ForgeRepo, GitHub, parse_remote};
 use arauto_git::GitCli;
-use arauto_git::diff::{self, FileDiff, HunkAction};
+use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
 use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
@@ -43,6 +43,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         repo_status,
         file_diff,
         commit_diff,
+        commit_stats,
         commit_details,
         apply_hunk,
         stage_paths,
@@ -344,6 +345,20 @@ async fn commit_diff(
 ) -> Result<Vec<FileDiff>> {
     let root = state.session(repo)?.path().to_owned();
     diff::commit_diff(&state.git()?, &root, &commit).await
+}
+
+/// Arquivos e linhas alterados por commit, para a coluna de alterações do grafo.
+#[tauri::command]
+async fn commit_stats(
+    state: State<'_, AppState>,
+    repo: u32,
+    ids: Vec<String>,
+) -> Result<Vec<CommitStat>> {
+    if ids.len() > 1000 {
+        return Err(internal("pedido grande demais"));
+    }
+    let root = state.session(repo)?.path().to_owned();
+    diff::commit_stats(&state.git()?, &root, &ids).await
 }
 
 #[tauri::command]

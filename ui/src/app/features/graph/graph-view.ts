@@ -13,6 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 
+import { AvatarCache, initials } from '../../core/graph/avatars';
 import { decodeWindow, type GraphRow } from '../../core/graph/graph-wire';
 import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
 import { IpcService } from '../../core/ipc/ipc.service';
@@ -24,6 +25,16 @@ import { drawGraph, GRAPH_METRICS } from './graph-painter';
 const PAGE = 200;
 /** Linhas extras acima e abaixo da área visível. */
 const OVERSCAN = 10;
+
+const relative = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' });
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 86400],
+  ['month', 30 * 86400],
+  ['week', 7 * 86400],
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+];
 
 /**
  * Grafo de commits com rolagem virtual: o canvas desenha só as linhas
@@ -41,10 +52,13 @@ export class GraphView {
   private readonly destroyRef = inject(DestroyRef);
   protected readonly store = inject(RepoStore);
   protected readonly drag = inject(BranchDrag);
+  protected readonly avatars = inject(AvatarCache);
 
   readonly repo = input.required<RepoSummary>();
 
   protected readonly rowHeight = GRAPH_METRICS.rowHeight;
+  /** SHA copiado há pouco (mostra o ✓). */
+  protected readonly copied = signal<string | undefined>(undefined);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
 
@@ -57,7 +71,7 @@ export class GraphView {
   private resetScroll = false;
 
   protected readonly graphWidth = computed(() =>
-    Math.min(GRAPH_METRICS.maxColumnWidth, GRAPH_METRICS.laneX(this.repo().max_width) + 4),
+    Math.min(GRAPH_METRICS.maxColumnWidth, GRAPH_METRICS.laneX(this.repo().max_width) + 8),
   );
   protected readonly totalHeight = computed(() => this.repo().total_commits * this.rowHeight);
 
@@ -141,6 +155,7 @@ export class GraphView {
         height,
         scrollTop: this.scrollTop(),
         head: this.repo().head,
+        selected: this.store.selectedCommit(),
         palette: lanePalette(canvas),
       });
     });
@@ -165,12 +180,47 @@ export class GraphView {
     this.store.selectedCommit.set(id);
   }
 
-  protected formatDate(seconds: number): string {
-    return new Date(seconds * 1000).toLocaleDateString(undefined, {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
+  /** Cor da lane do commit, como variável CSS. */
+  protected laneColor(row: GraphRow): string {
+    return `var(--lane-${row.color % 8})`;
+  }
+
+  /** Etiquetas da linha, sem HEAD: branch atual, locais, remotas, tags. */
+  protected refsOf(row: GraphRow): string[] {
+    const current = this.store.currentBranch();
+    const rank = (r: string) =>
+      r === current ? 0 : this.drag.isLocal(r) ? 1 : this.drag.isBranch(r) ? 2 : 3;
+    return row.refs.filter((r) => r !== 'HEAD').sort((a, b) => rank(a) - rank(b));
+  }
+
+  protected switchTo(event: Event, ref: string): void {
+    event.stopPropagation();
+    if (this.drag.isBranch(ref)) void this.store.switchBranch(ref);
+  }
+
+  protected relativeDate(seconds: number): string {
+    const diff = seconds - Date.now() / 1000;
+    for (const [unit, size] of UNITS) {
+      if (Math.abs(diff) >= size) return relative.format(Math.round(diff / size), unit);
+    }
+    return 'agora';
+  }
+
+  protected fullDate(seconds: number): string {
+    return new Date(seconds * 1000).toLocaleString();
+  }
+
+  protected initialsOf(name: string): string {
+    return initials(name);
+  }
+
+  protected async copySha(event: Event, id: string): Promise<void> {
+    event.stopPropagation();
+    await navigator.clipboard.writeText(id);
+    this.copied.set(id);
+    setTimeout(() => {
+      if (this.copied() === id) this.copied.set(undefined);
+    }, 1500);
   }
 
   private async loadPage(page: number): Promise<void> {
