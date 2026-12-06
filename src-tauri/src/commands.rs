@@ -15,6 +15,7 @@ use arauto_forge::{
 };
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
+use arauto_git::history::{self, Blame, FileCommit};
 use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
@@ -50,6 +51,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         commit_diff,
         commit_stats,
         commit_details,
+        file_history,
+        file_blame,
+        commit_file_diff,
         apply_hunk,
         apply_lines,
         stage_paths,
@@ -404,6 +408,44 @@ async fn commit_details(
 ) -> Result<CommitDetails> {
     let root = state.session(repo)?.path().to_owned();
     refs::commit_details(&state.git()?, &root, &commit).await
+}
+
+#[tauri::command]
+async fn file_history(
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    limit: u32,
+) -> Result<Vec<FileCommit>> {
+    let root = state.session(repo)?.path().to_owned();
+    history::file_history(&state.git()?, &root, &path, limit).await
+}
+
+/// Autoria linha a linha de `path` em `commit`, ou na árvore de trabalho.
+#[tauri::command]
+async fn file_blame(
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    commit: Option<String>,
+) -> Result<Blame> {
+    let root = state.session(repo)?.path().to_owned();
+    history::blame(&state.git()?, &root, &path, commit.as_deref()).await
+}
+
+/// O que `commit` mudou em `path` (renomeação incluída).
+#[tauri::command]
+async fn commit_file_diff(
+    state: State<'_, AppState>,
+    repo: u32,
+    commit: String,
+    path: String,
+) -> Result<Option<FileDiff>> {
+    let root = state.session(repo)?.path().to_owned();
+    Ok(diff::commit_diff(&state.git()?, &root, &commit)
+        .await?
+        .into_iter()
+        .find(|f| f.path == path || f.old_path.as_deref() == Some(path.as_str())))
 }
 
 #[tauri::command]

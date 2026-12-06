@@ -1,41 +1,71 @@
 <div class="bar">
   <div class="tabs" role="tablist" aria-label="Visualização do arquivo">
-    <button type="button" role="tab" aria-selected="true" class="tab active">Diff</button>
-    <button type="button" role="tab" aria-selected="false" class="tab" disabled title="Em breve">
-      Arquivo
-    </button>
-    <button type="button" role="tab" aria-selected="false" class="tab" disabled title="Em breve">
-      Blame
-    </button>
-    <button type="button" role="tab" aria-selected="false" class="tab" disabled title="Em breve">
-      Histórico
-    </button>
+    @for (t of tabs; track t.id) {
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        [class.active]="tab() === t.id"
+        [attr.aria-selected]="tab() === t.id"
+        [disabled]="!target()"
+        (click)="tab.set(t.id)"
+      >
+        {{ t.label }}
+      </button>
+    }
   </div>
   <span class="spacer"></span>
-  <div class="segmented" role="group" aria-label="Modo do diff">
-    <button
-      type="button"
-      [class.on]="!split()"
-      [attr.aria-pressed]="!split()"
-      (click)="setSplit(false)"
-    >
-      Unificado
-    </button>
-    <button
-      type="button"
-      [class.on]="split()"
-      [attr.aria-pressed]="split()"
-      (click)="setSplit(true)"
-    >
-      Dividido
-    </button>
-  </div>
+  @if (tab() === 'diff' || tab() === 'history') {
+    <div class="segmented" role="group" aria-label="Modo do diff">
+      <button
+        type="button"
+        [class.on]="!split()"
+        [attr.aria-pressed]="!split()"
+        (click)="setSplit(false)"
+      >
+        Unificado
+      </button>
+      <button
+        type="button"
+        [class.on]="split()"
+        [attr.aria-pressed]="split()"
+        (click)="setSplit(true)"
+      >
+        Dividido
+      </button>
+    </div>
+  }
   <button type="button" class="close small ghost" aria-label="Fechar diff" (click)="close()">
     ×
   </button>
 </div>
 
-@if (view(); as v) {
+@if (tab() !== 'diff' && target(); as t) {
+  <div class="file">
+    <span class="path mono" [title]="t.path">{{ t.path }}</span>
+    <span class="note">{{
+      t.commit ? 'no commit ' + t.commit.slice(0, 7) : 'na árvore de trabalho'
+    }}</span>
+  </div>
+  <div class="body">
+    @switch (tab()) {
+      @case ('file') {
+        <app-blame-view [path]="t.path" [commit]="t.commit" [authors]="false" />
+      }
+      @case ('blame') {
+        <app-blame-view [path]="t.path" [commit]="t.commit" (open)="openCommit($event, t.path)" />
+      }
+      @case ('history') {
+        <app-file-history
+          [path]="t.path"
+          [commit]="t.commit"
+          [split]="split()"
+          (open)="openCommit($event.sha, $event.path)"
+        />
+      }
+    }
+  </div>
+} @else if (view(); as v) {
   <div class="file">
     <span class="path mono" [title]="v.diff.path">
       @if (v.diff.old_path && v.diff.old_path !== v.diff.path) {

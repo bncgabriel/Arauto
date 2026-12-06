@@ -47,7 +47,11 @@ export class CommitData {
     loader: async ({ params }) => {
       const files = await this.ipc.call('commit_diff', params);
       if (this.store.selectedCommit() === params.commit) {
-        this.store.selectedCommitFile.set(files[0]?.path);
+        // Mantém o arquivo aberto se o commit novo também mexeu nele.
+        const current = this.store.selectedCommitFile();
+        this.store.selectedCommitFile.set(
+          files.some((f) => f.path === current) ? current : files[0]?.path,
+        );
       }
       return files.map((diff) => ({ diff, ...lineCounts(diff) }));
     },

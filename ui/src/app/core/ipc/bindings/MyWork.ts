@@ -2,7 +2,7 @@
 import type { WorkItem } from "./WorkItem";
 
 /**
- * O que precisa da pessoa em todas as repositórios da conta.
+ * O que precisa da pessoa em todos os repositórios da conta.
  */
 export type MyWork = { host: string, 
 /**

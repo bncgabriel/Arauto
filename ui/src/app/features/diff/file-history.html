@@ -1,0 +1,50 @@
+@if (history.isLoading() && !history.hasValue()) {
+  <p class="note">Carregando histórico…</p>
+} @else if (history.error()) {
+  <p class="note">Não foi possível ler o histórico deste arquivo.</p>
+} @else if (!commits().length) {
+  <p class="note">Este arquivo ainda não tem commits.</p>
+} @else {
+  <div class="split-view">
+    <ol class="list" aria-label="Commits que alteraram o arquivo">
+      @for (c of commits(); track c.sha) {
+        <li>
+          <button
+            type="button"
+            class="item"
+            [attr.aria-current]="c === selected()"
+            (click)="selected.set(c)"
+          >
+            <span class="summary">{{ c.summary }}</span>
+            <span class="meta">
+              <span class="mono sha">{{ c.sha.slice(0, 7) }}</span>
+              {{ c.author }} · {{ when(c) }}
+            </span>
+            @if (c.path !== path()) {
+              <span class="meta renamed mono" [title]="c.path">como {{ c.path }}</span>
+            }
+          </button>
+        </li>
+      }
+      @if (commits().length === limit) {
+        <li class="more">Mostrando os {{ limit }} mais recentes.</li>
+      }
+    </ol>
+    <section class="detail" aria-label="Alteração no commit escolhido">
+      @if (selected(); as s) {
+        <header>
+          <span class="mono sha">{{ s.sha.slice(0, 7) }}</span>
+          <span class="title">{{ s.summary }}</span>
+          <button type="button" class="small" (click)="open.emit(s)">Ver no grafo</button>
+        </header>
+      }
+      @if (diff.hasValue() && diff.value(); as d) {
+        <app-diff-view [diff]="d" mode="readonly" [split]="split()" />
+      } @else if (diff.isLoading()) {
+        <p class="note">Carregando…</p>
+      } @else {
+        <p class="note">Sem mudanças no conteúdo deste arquivo neste commit.</p>
+      }
+    </section>
+  </div>
+}

@@ -4,6 +4,7 @@
 
 pub mod cli;
 pub mod diff;
+pub mod history;
 pub mod ops;
 pub mod read;
 pub mod refs;
