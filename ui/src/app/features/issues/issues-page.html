@@ -1,0 +1,231 @@
+<section class="list" aria-label="Lista de issues">
+  <div class="head">
+    <h1>Issues</h1>
+    <button type="button" class="small ghost" title="Recarregar" (click)="issues.reload()">
+      Atualizar
+    </button>
+    <button
+      type="button"
+      class="primary"
+      [disabled]="!issues.ready()"
+      (click)="store.view.set('new-issue')"
+    >
+      Nova issue
+    </button>
+  </div>
+
+  @if (!store.forge()) {
+    <p class="empty">Este repositório não tem um remoto no GitHub.</p>
+  } @else if (!store.account()) {
+    <div class="empty">
+      <p>Conecte a conta do GitHub para ver e criar issues.</p>
+      <button type="button" class="primary" (click)="connect.emit()">Conectar GitHub</button>
+    </div>
+  } @else {
+    <div class="filters">
+      <div class="chips" role="group" aria-label="Estado">
+        <button
+          type="button"
+          class="chip"
+          [attr.aria-pressed]="issues.state() === 'open'"
+          (click)="issues.state.set('open')"
+        >
+          Abertas
+          @if (issues.state() === 'open' && issues.list.hasValue()) {
+            {{ issues.list.value().length }}
+          }
+        </button>
+        <button
+          type="button"
+          class="chip"
+          [attr.aria-pressed]="issues.state() === 'closed'"
+          (click)="issues.state.set('closed')"
+        >
+          Fechadas
+        </button>
+        <button
+          type="button"
+          class="chip"
+          [attr.aria-pressed]="issues.mine()"
+          (click)="issues.mine.set(!issues.mine())"
+        >
+          Atribuídas a mim
+        </button>
+      </div>
+      @if (issues.labels().length) {
+        <select
+          aria-label="Label"
+          [value]="issues.filter().label ?? ''"
+          (change)="setLabel($any($event.target).value)"
+        >
+          <option value="">Label: todas</option>
+          @for (l of issues.labels(); track l) {
+            <option [value]="l">{{ l }}</option>
+          }
+        </select>
+      }
+      @if (issues.milestones().length) {
+        <select
+          aria-label="Milestone"
+          [value]="issues.filter().milestone ?? ''"
+          (change)="setMilestone($any($event.target).value)"
+        >
+          <option value="">Milestone: todas</option>
+          @for (m of issues.milestones(); track m) {
+            <option [value]="m">{{ m }}</option>
+          }
+        </select>
+      }
+      <input
+        class="text-input search"
+        type="search"
+        placeholder="Filtrar por texto ou #número"
+        aria-label="Filtrar issues"
+        [value]="issues.filter().text"
+        (input)="setText($any($event.target).value)"
+      />
+    </div>
+
+    <div class="rows" role="listbox" aria-label="Issues">
+      @if (issues.list.isLoading() && !issues.list.hasValue()) {
+        <p class="empty">Carregando issues…</p>
+      } @else if (issues.list.error()) {
+        <p class="empty danger-text">Não foi possível carregar as issues.</p>
+      } @else if (!issues.shown().length) {
+        <p class="empty">Nenhuma issue com esses filtros.</p>
+      }
+      @for (i of issues.shown(); track i.number) {
+        <button
+          type="button"
+          role="option"
+          class="row"
+          [attr.aria-selected]="issues.current()?.number === i.number"
+          (click)="select(i)"
+        >
+          <span class="state" [class.closed]="i.state === 'closed'" aria-hidden="true"></span>
+          <span class="text">
+            <span class="title">{{ i.title }}</span>
+            <span class="meta"
+              >#{{ i.number }} · aberta por {{ i.author }} {{ when(i.created_at) }}</span
+            >
+          </span>
+          @for (l of i.labels; track l.name) {
+            <span class="label" [style.--c]="color(l.color)">{{ l.name }}</span>
+          }
+          <span class="milestone">{{ i.milestone?.title ?? '' }}</span>
+        </button>
+      }
+    </div>
+  }
+</section>
+
+<aside class="detail" aria-label="Detalhe da issue">
+  @if (issues.current(); as i) {
+    <div class="detail-head">
+      <span class="muted small"
+        >#{{ i.number }} ·
+        <app-provider
+          [kind]="githubKind(store.forge()?.host)"
+          [host]="store.forge()?.host"
+          [size]="12"
+      /></span>
+      <h2>{{ i.title }}</h2>
+    </div>
+    @if (i.body.trim()) {
+      <p class="body">{{ i.body }}</p>
+    } @else {
+      <p class="body faint">Sem descrição.</p>
+    }
+    <div class="facts">
+      <span class="muted">Responsável</span>
+      <span class="assignees">
+        @if (i.assignees.length) {
+          {{ i.assignees.join(', ') }}
+        } @else {
+          <span class="muted">ninguém</span>
+        }
+        @if (!assignedToMe() && i.state === 'open') {
+          <button type="button" class="tiny" (click)="issues.assignToMe(i.number)">
+            Me atribuir
+          </button>
+        }
+      </span>
+      <span class="muted">Milestone</span>
+      <span>{{ i.milestone?.title ?? '—' }}</span>
+      <span class="muted">Labels</span>
+      <span class="labels">
+        @for (l of i.labels; track l.name) {
+          <span class="label" [style.--c]="color(l.color)">{{ l.name }}</span>
+        } @empty {
+          —
+        }
+      </span>
+      <span class="muted">Comentários</span>
+      <span>{{ i.comments }}</span>
+    </div>
+
+    @if (i.state === 'open') {
+      <div class="work">
+        <div class="work-head">
+          <strong>Começar a trabalhar nesta issue</strong>
+          <button type="button" class="link" (click)="editPatterns.emit()">Editar padrões</button>
+        </div>
+        <div class="chips" role="group" aria-label="Tipo de branch">
+          @for (p of settings.value().patterns; track p.type) {
+            <button
+              type="button"
+              class="chip"
+              [attr.aria-pressed]="type() === p.type"
+              [title]="p.pattern"
+              (click)="type.set(p.type)"
+            >
+              {{ p.type }}
+            </button>
+          }
+        </div>
+        <label class="field">
+          Nome gerado (editável)
+          <input
+            class="mono"
+            type="text"
+            spellcheck="false"
+            [value]="branchName()"
+            (input)="branchName.set($any($event.target).value)"
+            (keydown.enter)="startWork()"
+          />
+        </label>
+        @if (nameError(); as e) {
+          <span class="danger-text small">{{ e }}</span>
+        }
+        <label class="field">
+          A partir de
+          <select [value]="start()" (change)="start.set($any($event.target).value)">
+            @for (r of startRefs(); track r.full_name) {
+              <option [value]="r.name">{{ r.name }}</option>
+            }
+          </select>
+        </label>
+        @if (!assignedToMe()) {
+          <label class="check"
+            ><input
+              type="checkbox"
+              [checked]="assignMe()"
+              (change)="assignMe.set($any($event.target).checked)"
+            />Atribuir a issue a mim</label
+          >
+        }
+        <button
+          type="button"
+          class="primary big"
+          [disabled]="!branchName().trim() || !!nameError() || store.busy()"
+          (click)="startWork()"
+        >
+          Criar branch e trocar para ela
+        </button>
+      </div>
+    }
+    <button type="button" class="big" (click)="open(i.url)">Abrir no navegador</button>
+  } @else if (issues.ready()) {
+    <p class="empty">Selecione uma issue.</p>
+  }
+</aside>

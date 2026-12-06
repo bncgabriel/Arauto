@@ -11,12 +11,10 @@ import {
 } from '@angular/core';
 
 import { IpcService } from '../../core/ipc/ipc.service';
+import { branchNameError } from '../../core/repo/branch-name';
 import { RepoStore } from '../../core/repo/repo.store';
 import { SettingsStore } from '../../core/settings/settings.store';
 import { BranchDialogService } from './branch-dialog.service';
-
-/** Caracteres que o git não aceita em nomes de branch. */
-const INVALID = /[\s~^:?*[\\]|\.\.|@\{|\/\/|^\/|\/$|\.lock$|^-|\.$/;
 
 /**
  * Nova branch com os padrões de nome (feature/, fix/…): escolher o tipo
@@ -47,15 +45,9 @@ export class BranchDialog {
   protected readonly name = signal(this.initialName(this.type()));
   protected readonly switchTo = signal(true);
 
-  protected readonly error = computed(() => {
-    const n = this.name().trim();
-    if (!n) return '';
-    if (INVALID.test(n)) return 'Nome inválido para o git (espaços, "..", "~", ":" e afins).';
-    if ((this.store.status()?.refs ?? []).some((r) => r.kind === 'local' && r.name === n)) {
-      return 'Já existe uma branch local com esse nome.';
-    }
-    return '';
-  });
+  protected readonly error = computed(() =>
+    branchNameError(this.name(), this.store.status()?.refs ?? []),
+  );
 
   constructor() {
     afterNextRender(() => {

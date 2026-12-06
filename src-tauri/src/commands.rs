@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
 use arauto_forge::{
     AccountRepo, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES,
-    GitHub, Poll, login_http_client, parse_remote,
+    GitHub, Issue, IssueOptions, IssueState, NewIssue, Poll, login_http_client, parse_remote,
 };
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
@@ -85,6 +85,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_device_start,
         forge_device_wait,
         forge_device_cancel,
+        forge_issues,
+        forge_issue_options,
+        forge_issue_assign,
+        forge_issue_create,
     ]
 }
 
@@ -599,6 +603,10 @@ mod tests {
 /// Repositório no GitHub ligado a um remoto (`origin` primeiro), se houver.
 #[tauri::command]
 async fn repo_forge(state: State<'_, AppState>, repo: u32) -> Result<Option<ForgeRepo>> {
+    detect_forge(&state, repo).await
+}
+
+async fn detect_forge(state: &AppState, repo: u32) -> Result<Option<ForgeRepo>> {
     let root = state.session(repo)?.path().to_owned();
     let mut remotes = ops::remote_urls(&state.git()?, &root).await?;
     remotes.sort_by_key(|(name, _)| name != "origin");
@@ -714,6 +722,69 @@ async fn forge_repos(host: String) -> Result<Vec<AccountRepo>> {
                 .with_action("Conecte a conta do GitHub")
         })?;
     GitHub::new(&host, &stored.token)?.repos().await
+}
+
+/// Cliente do GitHub para o repositório aberto, com a conta do host dele.
+async fn repo_github(state: &AppState, repo: u32) -> Result<(GitHub, ForgeRepo, String)> {
+    let forge = detect_forge(state, repo).await?.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Forge,
+            "Este repositório não tem remoto no GitHub",
+        )
+    })?;
+    let host = forge.host.clone();
+    let stored = vault(move || crate::secrets::load(&host))
+        .await?
+        .ok_or_else(|| {
+            AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
+                .with_action("Conecte a conta do GitHub")
+        })?;
+    Ok((
+        GitHub::new(&forge.host, &stored.token)?,
+        forge,
+        stored.login,
+    ))
+}
+
+/// Issues do repositório aberto; `mine` filtra as atribuídas à conta.
+#[tauri::command]
+async fn forge_issues(
+    state: State<'_, AppState>,
+    repo: u32,
+    issue_state: IssueState,
+    mine: bool,
+) -> Result<Vec<Issue>> {
+    let (gh, f, login) = repo_github(&state, repo).await?;
+    gh.issues(
+        &f.owner,
+        &f.name,
+        issue_state,
+        mine.then_some(login.as_str()),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn forge_issue_options(state: State<'_, AppState>, repo: u32) -> Result<IssueOptions> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.issue_options(&f.owner, &f.name).await
+}
+
+/// Atribui a issue à conta conectada.
+#[tauri::command]
+async fn forge_issue_assign(state: State<'_, AppState>, repo: u32, number: u32) -> Result<Issue> {
+    let (gh, f, login) = repo_github(&state, repo).await?;
+    gh.assign_issue(&f.owner, &f.name, number, &login).await
+}
+
+#[tauri::command]
+async fn forge_issue_create(
+    state: State<'_, AppState>,
+    repo: u32,
+    issue: NewIssue,
+) -> Result<Issue> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.create_issue(&f.owner, &f.name, &issue).await
 }
 
 #[tauri::command]

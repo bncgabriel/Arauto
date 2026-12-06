@@ -463,26 +463,40 @@
   } @else if (store.repo(); as r) {
     <main class="workspace">
       <app-sidebar (connect)="connectGitHub()" (disconnect)="disconnectGitHub()" />
-      <section class="center">
-        <app-graph-view [repo]="r" />
-        @if (showDiff()) {
-          <div
-            class="splitter"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Redimensionar o diff"
-            (pointerdown)="resizeDiff($event)"
-          ></div>
-          <app-diff-panel [style.height.px]="diffHeight()" />
+      @switch (store.view()) {
+        @case ('issues') {
+          <app-issues-page
+            class="page-span"
+            (connect)="connectGitHub()"
+            (editPatterns)="settingsSection.set('branches')"
+          />
         }
-      </section>
-      <aside class="details">
-        @if (store.selectedCommit()) {
-          <app-commit-panel />
-        } @else {
-          <app-changes-panel />
+        @case ('new-issue') {
+          <app-new-issue class="page-span" />
         }
-      </aside>
+        @default {
+          <section class="center">
+            <app-graph-view [repo]="r" />
+            @if (showDiff()) {
+              <div
+                class="splitter"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Redimensionar o diff"
+                (pointerdown)="resizeDiff($event)"
+              ></div>
+              <app-diff-panel [style.height.px]="diffHeight()" />
+            }
+          </section>
+          <aside class="details">
+            @if (store.selectedCommit()) {
+              <app-commit-panel />
+            } @else {
+              <app-changes-panel />
+            }
+          </aside>
+        }
+      }
     </main>
   } @else if (inTauri) {
     <app-home

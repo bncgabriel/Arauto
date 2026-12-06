@@ -21,6 +21,8 @@ export interface RecentRepo {
   provider?: ProviderKind;
 }
 
+export type RepoView = 'history' | 'issues' | 'new-issue' | 'pulls' | 'new-pull';
+
 /** Arquivo selecionado no painel de alterações. */
 export interface SelectedChange {
   path: string;
@@ -70,6 +72,8 @@ export class RepoStore {
   /** Conta conectada ao host de {@link forge}. */
   readonly account = signal<ForgeAccount | undefined>(undefined);
   readonly recent = signal<RecentRepo[]>(loadRecent());
+  /** Tela da área de trabalho: histórico (grafo), issues ou pull requests. */
+  readonly view = signal<RepoView>('history');
 
   readonly currentBranch = computed(() => this.status()?.working.branch);
   readonly detached = computed(() => {
@@ -234,6 +238,7 @@ export class RepoStore {
     const opened = await this.run(open);
     if (!opened) return;
     if (previous) void this.ipc.call('repo_close', { repo: previous.id });
+    if (previous?.path !== opened.path) this.view.set('history');
     this.repo.set(opened);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);

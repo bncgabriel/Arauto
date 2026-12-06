@@ -60,7 +60,15 @@ export class Sidebar {
   }
 
   protected showWip(): void {
+    this.store.view.set('history');
     this.store.selectedCommit.set(undefined);
+  }
+
+  /** Volta ao grafo com o commit do HEAD selecionado. */
+  protected showHistory(): void {
+    this.store.view.set('history');
+    const head = this.store.status()?.working.head;
+    if (!this.store.selectedCommit() && head) this.store.selectedCommit.set(head);
   }
 
   private id(): number {

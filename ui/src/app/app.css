@@ -435,6 +435,12 @@ kbd {
   overflow-y: auto;
 }
 
+.page-span {
+  grid-column: 2 / 4;
+  min-width: 0;
+  min-height: 0;
+}
+
 .center {
   display: flex;
   flex-direction: column;
