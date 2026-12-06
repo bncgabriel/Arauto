@@ -25,7 +25,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
     ] {
         git.write(&p, &["config", k, v]).await.unwrap();
     }
-    git.write(&p, &["checkout", "-q", "-b", "main"])
+    git.write(&p, &["switch", "-q", "-c", "main"])
         .await
         .unwrap();
     (dir, git, p)
@@ -585,6 +585,22 @@ async fn interactive_rebase_reorders_drops_rewords_and_fixes_up() {
         action,
         message: message.map(str::to_owned),
     };
+
+    // Caminho com quebra de linha viraria um comando novo no todo: recusado.
+    let odd = _d.path().join("repo\nexec touch pwned");
+    std::fs::rename(&p, &odd).unwrap();
+    let err = rebase_interactive(
+        &git,
+        &odd,
+        "main",
+        &(0..4)
+            .map(|i| step(i, RebaseAction::Reword, Some("x")))
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("quebras de linha"), "{err}");
+    std::fs::rename(&odd, &p).unwrap();
 
     // Lista que não bate com o plano é recusada.
     assert!(

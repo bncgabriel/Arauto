@@ -377,18 +377,26 @@ pub async fn rebase_interactive(
 
     let git_dir = crate::refs::git_dir(git, repo).await?;
     let dir = git_dir.join("arauto-rebase");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(AppError::from)?;
-    // Caminhos vão para o shell entre aspas simples; com aspa no caminho, recusa.
     let quoted = |p: &Path| -> Result<String, AppError> {
-        let s = p.to_string_lossy().replace('\\', "/");
-        if s.contains('\'') {
+        // O caminho entra numa linha `exec` do todo, rodada pelo shell: aspas
+        // fechariam o texto e quebras de linha criariam comandos novos.
+        let s = p
+            .to_str()
+            .ok_or_else(|| {
+                invalid("O caminho do repositório não é UTF-8; use o rebase pelo terminal")
+            })?
+            .replace('\\', "/");
+        if s.contains('\'') || s.chars().any(char::is_control) {
             return Err(invalid(
-                "O caminho do repositório tem aspas; use o rebase pelo terminal",
+                "O caminho do repositório tem aspas ou quebras de linha; use o rebase pelo terminal",
             ));
         }
         Ok(format!("'{s}'"))
     };
+    // Recusa antes de criar qualquer arquivo.
+    quoted(&dir)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(AppError::from)?;
 
     let mut todo = String::new();
     for (i, step) in steps.iter().enumerate() {
