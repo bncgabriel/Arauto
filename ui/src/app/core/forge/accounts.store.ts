@@ -7,9 +7,16 @@ import { DialogService } from '../ui/dialog.service';
 
 export const GITHUB_HOST = 'github.com';
 
+/** Pedido aberto de "Adicionar conta". */
+export interface AccountRequest {
+  host: string;
+  finish: (account: ForgeAccount | undefined) => void;
+}
+
 /**
- * Contas conectadas, independentes do repositório aberto. Por enquanto só o
- * GitHub.com, com token pessoal guardado no cofre de senhas do sistema.
+ * Contas conectadas, independentes do repositório aberto. Por enquanto o
+ * GitHub (pelo navegador ou com token pessoal), com o token no cofre de
+ * senhas do sistema.
  */
 @Injectable({ providedIn: 'root' })
 export class AccountsStore {
@@ -18,11 +25,16 @@ export class AccountsStore {
   private readonly store = inject(RepoStore);
 
   readonly github = signal<ForgeAccount | undefined>(undefined);
+  /** Esta versão tem o app registrado no GitHub para o login pelo navegador. */
+  readonly browserLogin = signal(false);
+  /** Diálogo "Adicionar conta" aberto. */
+  readonly request = signal<AccountRequest | undefined>(undefined);
 
   /** Lê a conta guardada (sem rede). */
   async load(): Promise<void> {
     if (!this.ipc.available) return;
     try {
+      this.browserLogin.set((await this.ipc.call('app_info')).github_browser_login);
       this.github.set((await this.ipc.call('forge_account', { host: GITHUB_HOST })) ?? undefined);
     } catch {
       // Sem cofre de senhas: o app funciona sem a conta.
@@ -30,34 +42,37 @@ export class AccountsStore {
     }
   }
 
-  /** Pede um token pessoal, valida no GitHub e guarda no cofre do sistema. */
-  async connect(host = this.store.forge()?.host ?? GITHUB_HOST): Promise<boolean> {
-    const r = await this.dialogs.open({
-      title: 'Conectar ao GitHub',
-      message:
-        'Cole um token pessoal (personal access token). Ele fica no cofre de senhas do sistema ' +
-        'e é usado para push, pull e fetch por HTTPS, para listar seus repositórios e, depois, ' +
-        'pelos pull requests.\n' +
-        'Token fine-grained: dê acesso aos repositórios com "Contents: Read and write" ' +
-        'e "Pull requests: Read and write". Token clássico: escopo "repo".',
-      help: `https://${host}/settings/personal-access-tokens/new`,
-      fields: [{ label: 'Token', placeholder: 'github_pat_… ou ghp_…', secret: true }],
-      confirmText: 'Conectar',
+  /** Abre "Adicionar conta"; resolve com a conta conectada ou `false` se cancelou. */
+  connect(host = this.store.forge()?.host ?? GITHUB_HOST): Promise<boolean> {
+    this.request()?.finish(undefined);
+    return new Promise((resolve) => {
+      this.request.set({
+        host,
+        finish: (account) => {
+          this.request.set(undefined);
+          if (account) this.adopt(host, account);
+          resolve(!!account);
+        },
+      });
     });
-    const token = r?.values[0]?.trim();
-    if (!token) return false;
-    const account = await this.store.run(() => this.ipc.call('forge_login', { host, token }));
-    if (!account) return false;
+  }
+
+  /** Valida o token pessoal no provedor e guarda no cofre (lança o erro do núcleo). */
+  loginWithToken(host: string, token: string): Promise<ForgeAccount> {
+    return this.ipc.call('forge_login', { host, token: token.trim() });
+  }
+
+  private adopt(host: string, account: ForgeAccount): void {
     if (host === GITHUB_HOST) this.github.set(account);
     if (this.store.forge()?.host === host) this.store.account.set(account);
-    return true;
   }
 
   async disconnect(host = this.store.forge()?.host ?? GITHUB_HOST): Promise<void> {
     const login = host === GITHUB_HOST ? this.github()?.login : this.store.account()?.login;
     const ok = await this.dialogs.confirm(
       `Desconectar ${login ?? 'a conta'}?`,
-      'O token é apagado do cofre de senhas do sistema. Ele continua válido no GitHub até você revogá-lo lá.',
+      'O acesso é apagado do cofre de senhas do sistema. Para revogá-lo de vez, remova o Arauto em ' +
+        'github.com → Settings → Applications (ou apague o token, se usou um).',
       'Desconectar',
       true,
     );

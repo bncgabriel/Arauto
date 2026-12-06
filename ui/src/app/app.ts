@@ -23,6 +23,7 @@ import { SettingsStore } from './core/settings/settings.store';
 import { DialogService } from './core/ui/dialog.service';
 import { laneFor } from './core/ui/format';
 import { ChangesPanel } from './features/changes/changes-panel';
+import { AccountDialog } from './features/account/account-dialog';
 import { BranchDialog } from './features/branch/branch-dialog';
 import { BranchDialogService } from './features/branch/branch-dialog.service';
 import { CloneDialog } from './features/clone/clone-dialog';
@@ -66,6 +67,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     BranchDialog,
     Palette,
     SettingsPage,
+    AccountDialog,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',

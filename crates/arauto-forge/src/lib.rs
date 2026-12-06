@@ -2,10 +2,14 @@
 //! painel de pull requests no GitHub: token pessoal, listar, ver, comentar,
 //! revisar e fazer merge.
 
+mod device;
 mod github;
 mod remote;
 mod types;
 
+pub use device::{
+    DeviceCode, DeviceFlow, GITHUB_CLIENT_ID, GITHUB_SCOPES, Poll, http_client as login_http_client,
+};
 pub use github::GitHub;
 pub use remote::{RemoteRef, parse_remote};
 pub use types::*;

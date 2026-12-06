@@ -559,4 +559,7 @@
     (closed)="palette.set(undefined)"
   />
 }
+@if (accounts.request()) {
+  <app-account-dialog />
+}
 <app-dialog-host />

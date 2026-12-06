@@ -6,6 +6,7 @@ import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
 import type { CommitStat } from './bindings/CommitStat';
+import type { DeviceCode } from './bindings/DeviceCode';
 import type { CommitDetails } from './bindings/CommitDetails';
 import type { ForgeAccount } from './bindings/ForgeAccount';
 import type { ForgeRepo } from './bindings/ForgeRepo';
@@ -72,6 +73,9 @@ interface Commands {
   forge_login: { args: { host: string; token: string }; result: ForgeAccount };
   forge_logout: { args: { host: string }; result: void };
   forge_repos: { args: { host: string }; result: AccountRepo[] };
+  forge_device_start: { args: None; result: DeviceCode };
+  forge_device_wait: { args: None; result: ForgeAccount };
+  forge_device_cancel: { args: None; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };
     result: void;
