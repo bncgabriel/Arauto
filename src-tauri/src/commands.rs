@@ -3,7 +3,7 @@
 //! recalculado e a interface recebe `repo://changed`.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
@@ -653,6 +653,36 @@ mod tests {
         assert_eq!(user_path("/tmp/~x"), PathBuf::from("/tmp/~x"));
         assert_eq!(user_path("~outro/x"), PathBuf::from("~outro/x"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn pr_template_ignores_links_out_of_the_repo() {
+        let base = std::env::temp_dir().join(format!("arauto-tpl-{}", std::process::id()));
+        let repo = base.join("repo");
+        let fora = base.join("fora");
+        std::fs::create_dir_all(repo.join(".github")).unwrap();
+        std::fs::create_dir_all(&fora).unwrap();
+        std::fs::write(fora.join("segredo"), "chave privada").unwrap();
+
+        // Arquivo apontando para fora: ignorado.
+        std::os::unix::fs::symlink(
+            fora.join("segredo"),
+            repo.join(".github/pull_request_template.md"),
+        )
+        .unwrap();
+        assert_eq!(pr_template(&repo), None);
+
+        // Pasta `docs` apontando para fora: ignorada.
+        std::fs::write(fora.join("pull_request_template.md"), "de fora").unwrap();
+        std::os::unix::fs::symlink(&fora, repo.join("docs")).unwrap();
+        assert_eq!(pr_template(&repo), None);
+
+        // Arquivo comum dentro do repo: lido.
+        std::fs::write(repo.join("PULL_REQUEST_TEMPLATE.md"), "## O que muda\n").unwrap();
+        assert_eq!(pr_template(&repo).as_deref(), Some("## O que muda\n"));
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
 
 // --- Conta no GitHub ---
@@ -958,6 +988,27 @@ const PR_TEMPLATES: &[&str] = &[
     "docs/pull_request_template.md",
 ];
 
+/// Modelo de descrição de PR do repositório. Só aceita arquivo comum, não
+/// link simbólico, que fique de fato dentro do repositório: o texto vai para
+/// o GitHub, e um repo clonado não pode apontar para `~/.ssh/id_rsa`.
+fn pr_template(root: &Path) -> Option<String> {
+    const LIMIT: u64 = 64 * 1024;
+    let root = root.canonicalize().ok()?;
+    PR_TEMPLATES.iter().find_map(|p| {
+        let full = root.join(p);
+        let meta = std::fs::symlink_metadata(&full).ok()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return None;
+        }
+        let real = full.canonicalize().ok()?;
+        if !real.starts_with(&root) || real.starts_with(root.join(".git")) {
+            return None;
+        }
+        let text = std::fs::read_to_string(&real).ok()?;
+        (!text.trim().is_empty()).then_some(text)
+    })
+}
+
 #[tauri::command]
 async fn forge_pull_options(state: State<'_, AppState>, repo: u32) -> Result<PullOptions> {
     let root = state.session(repo)?.path().to_owned();
@@ -967,10 +1018,7 @@ async fn forge_pull_options(state: State<'_, AppState>, repo: u32) -> Result<Pul
         gh.collaborators(&f.owner, &f.name)
     );
     let options = options?;
-    let template = PR_TEMPLATES
-        .iter()
-        .find_map(|p| std::fs::read_to_string(root.join(p)).ok())
-        .filter(|t| !t.trim().is_empty() && t.len() < 64 * 1024);
+    let template = pr_template(&root);
     Ok(PullOptions {
         labels: options.labels,
         milestones: options.milestones,
