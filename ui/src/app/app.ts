@@ -35,6 +35,7 @@ import { NewIssue } from './features/issues/new-issue';
 import { NewPull } from './features/pulls/new-pull';
 import { PullsPage } from './features/pulls/pulls-page';
 import { MyWork } from './features/work/my-work';
+import { ConflictsPage } from './features/conflicts/conflicts-page';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
@@ -66,6 +67,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     PullsPage,
     NewPull,
     MyWork,
+    ConflictsPage,
     ProviderBadge,
     GraphView,
     Sidebar,
@@ -124,6 +126,9 @@ export class App {
     const job = this.jobs.active()[0];
     return job ? (job.message ?? job.label) : undefined;
   });
+  protected readonly conflictCount = computed(
+    () => (this.store.status()?.working.files ?? []).filter((f) => f.conflicted).length,
+  );
   protected readonly pending = computed(() => {
     const op = this.store.status()?.working && this.store.status()?.pending;
     return op ? PENDING_LABEL[op] : undefined;

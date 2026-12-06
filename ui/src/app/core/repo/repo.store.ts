@@ -21,7 +21,8 @@ export interface RecentRepo {
   provider?: ProviderKind;
 }
 
-export type RepoView = 'history' | 'issues' | 'new-issue' | 'pulls' | 'new-pull' | 'work';
+export type RepoView =
+  'history' | 'issues' | 'new-issue' | 'pulls' | 'new-pull' | 'work' | 'conflicts' | 'rebase';
 
 /** Arquivo selecionado no painel de alterações. */
 export interface SelectedChange {
@@ -74,6 +75,14 @@ export class RepoStore {
   readonly recent = signal<RecentRepo[]>(loadRecent());
   /** Tela da área de trabalho: histórico (grafo), issues ou pull requests. */
   readonly view = signal<RepoView>('history');
+  /** Arquivo aberto na tela de conflitos. */
+  readonly conflictPath = signal<string | undefined>(undefined);
+
+  /** Abre a tela de conflitos (no arquivo pedido, se houver). */
+  resolveConflicts(path?: string): void {
+    this.conflictPath.set(path);
+    this.view.set('conflicts');
+  }
 
   readonly currentBranch = computed(() => this.status()?.working.branch);
   readonly detached = computed(() => {

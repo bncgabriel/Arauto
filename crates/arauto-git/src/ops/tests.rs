@@ -517,3 +517,35 @@ async fn shallow_clone_brings_only_the_last_commit() {
         .to_owned();
     assert_eq!(count, "1");
 }
+
+#[tokio::test]
+async fn conflict_file_is_read_and_resolved_inside_the_repo() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "base\n", "base").await;
+    git.write(&p, &["switch", "-q", "-c", "outra"])
+        .await
+        .unwrap();
+    commit_file(&git, &p, "a.txt", "deles\n", "deles").await;
+    git.write(&p, &["switch", "-q", "main"]).await.unwrap();
+    commit_file(&git, &p, "a.txt", "nossa\n", "nossa").await;
+    assert!(git.write(&p, &["merge", "outra"]).await.is_err());
+
+    let text = read_conflicted(&p, "a.txt").unwrap();
+    assert!(text.contains("<<<<<<<") && text.contains("nossa") && text.contains("deles"));
+    assert!(read_conflicted(&p, "../fora.txt").is_err());
+    assert!(read_conflicted(&p, "/etc/passwd").is_err());
+
+    write_resolution(&git, &p, "a.txt", "nossa\ndeles\n")
+        .await
+        .unwrap();
+    let status = git
+        .read(&p, &["diff", "--name-only", "--diff-filter=U"])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert!(status.trim().is_empty(), "sem conflitos pendentes");
+    assert_eq!(
+        std::fs::read_to_string(p.join("a.txt")).unwrap(),
+        "nossa\ndeles\n"
+    );
+}

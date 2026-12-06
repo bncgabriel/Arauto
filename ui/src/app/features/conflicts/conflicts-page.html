@@ -1,0 +1,169 @@
+<div class="banner" role="status">
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M8 2 14.5 13.5h-13z" />
+    <path d="M8 6.5v3M8 11.6v.1" />
+  </svg>
+  <span class="grow">
+    @if (pending()) {
+      <strong>{{ opLabel() }} em andamento</strong>
+    } @else {
+      <strong>Conflitos</strong>
+    }
+    <span class="soft">
+      · {{ files().length }} {{ files().length === 1 ? 'arquivo' : 'arquivos' }} com conflito
+      @if (resolved().length) {
+        , {{ resolved().length }} já {{ resolved().length === 1 ? 'resolvido' : 'resolvidos' }}
+      }
+    </span>
+  </span>
+  @if (pending()) {
+    <button type="button" class="outline" [disabled]="store.busy()" (click)="finish(true)">
+      Abortar {{ opLabel().toLowerCase() }}
+    </button>
+    <button
+      type="button"
+      class="primary"
+      [disabled]="store.busy() || files().length > 0"
+      (click)="finish(false)"
+    >
+      Concluir {{ opLabel().toLowerCase() }}
+      @if (files().length) {
+        (falta{{ files().length > 1 ? 'm' : '' }} {{ files().length }})
+      }
+    </button>
+  }
+  <button type="button" class="ghost small" (click)="close()">Voltar ao histórico</button>
+</div>
+
+<div class="body">
+  <section class="files" aria-label="Arquivos em conflito">
+    <h2 class="section-label">Conflitos</h2>
+    @for (f of files(); track f) {
+      <button
+        type="button"
+        class="file"
+        [attr.aria-current]="path() === f"
+        (click)="pick(f)"
+        [title]="f"
+      >
+        <span class="mark warning">C</span><span class="mono name">{{ f }}</span>
+      </button>
+    }
+    @for (f of resolved(); track f) {
+      @if (!files().includes(f)) {
+        <div class="file done">
+          <span class="mark success">✓</span><span class="mono name">{{ f }}</span>
+          <span class="small success">resolvido</span>
+        </div>
+      }
+    }
+    @if (!files().length) {
+      <p class="note">
+        Nenhum conflito pendente.
+        @if (pending()) {
+          Conclua a operação para seguir.
+        }
+      </p>
+    }
+  </section>
+
+  <section class="editor" aria-label="Editor de conflitos">
+    @if (!path()) {
+      <p class="note">Nada para resolver aqui.</p>
+    } @else if (loading() && !parsed()) {
+      <p class="note">Carregando {{ path() }}…</p>
+    } @else if (error()) {
+      <p class="note danger-text">
+        Não foi possível abrir {{ path() }} aqui (binário, grande demais ou fora do UTF-8). Resolva
+        no seu editor e marque como resolvido na lista de alterações.
+      </p>
+    } @else if (!conflicts().length) {
+      <div class="note">
+        <p>{{ path() }} não tem mais marcadores de conflito.</p>
+        <button type="button" class="primary" (click)="markResolved()">
+          Marcar como resolvido
+        </button>
+      </div>
+    } @else if (current(); as c) {
+      <div class="sides">
+        <div class="side ours">
+          <div class="side-head">
+            <span class="dot" aria-hidden="true"></span>
+            <span class="grow">Nossa versão · {{ c.oursLabel || 'HEAD' }}</span>
+            <button type="button" class="tiny" (click)="resolve('ours')">Usar esta</button>
+          </div>
+          <pre class="code">{{ c.ours.join('\n') || '(vazio)' }}</pre>
+        </div>
+        <div class="side theirs">
+          <div class="side-head">
+            <span class="dot" aria-hidden="true"></span>
+            <span class="grow">Versão deles · {{ c.theirsLabel || 'outra' }}</span>
+            <button type="button" class="tiny" (click)="resolve('theirs')">Usar esta</button>
+          </div>
+          <pre class="code">{{ c.theirs.join('\n') || '(vazio)' }}</pre>
+        </div>
+      </div>
+      @if (c.base) {
+        <details class="base">
+          <summary>Versão de base (antes das duas mudanças)</summary>
+          <pre class="code">{{ c.base.join('\n') || '(vazio)' }}</pre>
+        </details>
+      }
+      <div class="result">
+        <div class="side-head">
+          <span class="grow">Resultado <span class="muted">· editável</span></span>
+          <button type="button" class="tiny outline" (click)="resolve('both')">Usar as duas</button>
+          <button
+            type="button"
+            class="tiny success-bg"
+            [disabled]="final() === undefined || store.busy()"
+            [title]="final() === undefined ? 'Resolva todos os trechos do arquivo' : ''"
+            (click)="markResolved()"
+          >
+            Marcar como resolvido
+          </button>
+        </div>
+        <textarea
+          class="code"
+          spellcheck="false"
+          aria-label="Resultado deste trecho"
+          [placeholder]="
+            currentResolution() ? '' : 'Escolha uma versão acima ou escreva o resultado aqui.'
+          "
+          [value]="resultText()"
+          (input)="edit($any($event.target).value)"
+        ></textarea>
+        <div class="nav">
+          <span
+            >Conflito {{ index() + 1 }} de {{ conflicts().length }} neste arquivo ·
+            {{ doneCount() }} resolvido{{ doneCount() === 1 ? '' : 's' }}</span
+          >
+          <button type="button" class="link" [disabled]="index() === 0" (click)="prev()">
+            ← Anterior
+          </button>
+          <button
+            type="button"
+            class="link"
+            [disabled]="index() >= conflicts().length - 1"
+            (click)="next()"
+          >
+            Próximo →
+          </button>
+          <span class="grow"></span>
+          <button type="button" class="link" (click)="resolveAll('ours')">Nossa em tudo</button>
+          <button type="button" class="link" (click)="resolveAll('theirs')">Deles em tudo</button>
+        </div>
+      </div>
+    }
+  </section>
+</div>

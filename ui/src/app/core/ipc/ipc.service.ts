@@ -79,6 +79,8 @@ interface Commands {
   ignore_pattern: { args: R & { pattern: string }; result: void };
   commit: { args: R & { message: string; amend: boolean; sign: boolean | null }; result: void };
   commit_settings: { args: R; result: CommitSettings };
+  conflict_file: { args: R & { path: string }; result: string };
+  resolve_conflict: { args: R & { path: string; content: string }; result: void };
   checkout: { args: R & { branch: string }; result: void };
   checkout_remote: { args: R & { branch: string }; result: void };
   checkout_detached: { args: R & { rev: string }; result: void };

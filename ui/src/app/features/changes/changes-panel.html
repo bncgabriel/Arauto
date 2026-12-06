@@ -11,13 +11,16 @@
       <header>
         <span class="section-label conflict">Em conflito · {{ conflicted().length }}</span>
       </header>
-      <p class="hint">Resolva no editor e marque como resolvido.</p>
+      <p class="hint">Resolva aqui no Arauto ou no seu editor e marque como resolvido.</p>
       @for (f of conflicted(); track f.path) {
         <div class="file" [class.selected]="isSelected(f, false)">
           <button type="button" class="name" (click)="select(f, false)" [title]="f.path">
             <span class="kind conflict">!</span><span class="path mono">{{ f.path }}</span>
           </button>
           <span class="row-actions visible">
+            <button type="button" class="small primary" (click)="store.resolveConflicts(f.path)">
+              Resolver
+            </button>
             <button type="button" class="small" (click)="stage([f.path])">Resolvido</button>
           </span>
         </div>
