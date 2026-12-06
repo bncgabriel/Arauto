@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
-use arauto_forge::{ForgeAccount, ForgeRepo, GitHub, parse_remote};
+use arauto_forge::{AccountRepo, ForgeAccount, ForgeRepo, GitHub, parse_remote};
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
 use arauto_git::ops::{self, ResetMode, StashAction};
@@ -78,6 +78,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_account,
         forge_login,
         forge_logout,
+        forge_repos,
     ]
 }
 
@@ -209,15 +210,21 @@ async fn repo_clone(
     state: State<'_, AppState>,
     url: String,
     dest: String,
+    submodules: Option<bool>,
+    shallow: Option<bool>,
 ) -> Result<RepoSummary> {
     let git = state.git()?;
     let target = user_path(&dest);
     let t = target.clone();
+    let opts = ops::CloneOptions {
+        submodules: submodules.unwrap_or(false),
+        shallow: shallow.unwrap_or(false),
+    };
     let (_, handle) = state.jobs.submit(
         dest,
         JobKind::Write,
         "Clonar repositório",
-        move |ctx| async move { ops::clone(&git, &url, &t, &ctx).await },
+        move |ctx| async move { ops::clone(&git, &url, &t, opts, &ctx).await },
     );
     handle.await.map_err(internal)??;
     let session = load_session(target, None).await?;
@@ -629,6 +636,19 @@ async fn forge_login(host: String, token: String) -> Result<ForgeAccount> {
     };
     vault(move || crate::secrets::save(&host, &stored)).await?;
     Ok(account)
+}
+
+/// Repositórios da conta conectada ao host, para clonar.
+#[tauri::command]
+async fn forge_repos(host: String) -> Result<Vec<AccountRepo>> {
+    let h = host.clone();
+    let stored = vault(move || crate::secrets::load(&h))
+        .await?
+        .ok_or_else(|| {
+            AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
+                .with_action("Conecte a conta do GitHub")
+        })?;
+    GitHub::new(&host, &stored.token)?.repos().await
 }
 
 #[tauri::command]

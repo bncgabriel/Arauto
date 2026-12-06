@@ -1,0 +1,62 @@
+<div class="modal-backdrop" aria-hidden="true" (click)="closed.emit()"></div>
+<div class="modal palette" role="dialog" aria-modal="true" aria-label="Command palette">
+  <label class="search">
+    <input
+      #box
+      type="text"
+      role="combobox"
+      aria-expanded="true"
+      aria-controls="palette-results"
+      aria-label="Buscar comando, repositório, branch ou commit"
+      placeholder="Buscar comando, repositório, branch ou commit"
+      spellcheck="false"
+      autocomplete="off"
+      (input)="query.set($any($event.target).value)"
+      (keydown)="keydown($event)"
+    />
+    <kbd>Esc</kbd>
+  </label>
+  <div id="palette-results" class="results" role="listbox" aria-label="Resultados">
+    @for (item of items(); track item.key; let i = $index) {
+      @if (isFirstOfGroup(i)) {
+        <div class="group section-label" role="presentation">{{ item.group }}</div>
+      }
+      <div
+        role="option"
+        class="option"
+        [attr.aria-selected]="i === active()"
+        tabindex="-1"
+        (click)="choose(i)"
+        (keydown.enter)="choose(i)"
+        (mousemove)="active.set(i)"
+      >
+        @if (item.dot) {
+          <span class="dot" [style.background]="item.dot" aria-hidden="true"></span>
+        }
+        <span class="label" [class.mono]="item.mono">
+          @for (p of item.parts; track $index) {
+            @if (p.hit) {
+              <strong>{{ p.text }}</strong>
+            } @else {
+              {{ p.text }}
+            }
+          }
+          @if (item.meta) {
+            <span class="meta">· {{ item.meta }}</span>
+          }
+        </span>
+        @if (item.hint) {
+          <span class="hint">{{ item.hint }}</span>
+        }
+      </div>
+    } @empty {
+      <p class="empty">Nada encontrado.</p>
+    }
+  </div>
+  <div class="foot">
+    <span>↑ ↓ navegar</span>
+    <span>Enter abrir</span>
+    <span><span class="mono">&gt;</span> só comandos</span>
+    <span><span class="mono">&#64;</span> só branches</span>
+  </div>
+</div>

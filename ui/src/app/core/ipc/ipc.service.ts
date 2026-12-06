@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { invoke, isTauri, type InvokeArgs } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
+import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
 import type { CommitStat } from './bindings/CommitStat';
@@ -35,7 +36,10 @@ interface Commands {
   repo_close: { args: R; result: void };
   repo_refresh: { args: R; result: RepoSummary };
   repo_init: { args: { path: string }; result: RepoSummary };
-  repo_clone: { args: { url: string; dest: string }; result: RepoSummary };
+  repo_clone: {
+    args: { url: string; dest: string; submodules?: boolean; shallow?: boolean };
+    result: RepoSummary;
+  };
   /** Bytes no formato de `arauto_repo::wire`; decodificar com `decodeWindow`. */
   graph_window: { args: R & { start: number; count: number }; result: ArrayBuffer };
   graph_search: { args: R & { query: string }; result: SearchHit[] };
@@ -67,6 +71,7 @@ interface Commands {
   forge_account: { args: { host: string }; result: ForgeAccount | null };
   forge_login: { args: { host: string; token: string }; result: ForgeAccount };
   forge_logout: { args: { host: string }; result: void };
+  forge_repos: { args: { host: string }; result: AccountRepo[] };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };
     result: void;

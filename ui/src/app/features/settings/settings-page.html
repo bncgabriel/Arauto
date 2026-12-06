@@ -1,0 +1,188 @@
+<nav class="sections" aria-label="Seções de configurações">
+  <span class="section-label title">Configurações</span>
+  @for (s of sections; track s[0]) {
+    <button
+      type="button"
+      [attr.aria-current]="section() === s[0] ? 'page' : null"
+      (click)="section.set(s[0])"
+    >
+      {{ s[1] }}
+    </button>
+  }
+  <span class="fill"></span>
+  <button type="button" class="back" (click)="closed.emit()">← Voltar <kbd>Esc</kbd></button>
+</nav>
+
+<main class="content">
+  @switch (section()) {
+    @case ('geral') {
+      <header>
+        <h1>Geral</h1>
+      </header>
+      <section>
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="settings.value().reopenTabs"
+            (change)="settings.update({ reopenTabs: $any($event.target).checked })"
+          />Reabrir as abas da última sessão ao iniciar</label
+        >
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="avatars.choice() === 'on'"
+            (change)="avatars.choose($any($event.target).checked)"
+          />Mostrar fotos dos autores (o email de cada autor é enviado ao GitHub)</label
+        >
+      </section>
+      <p class="muted">Arauto {{ version() }} · nenhuma telemetria enviada.</p>
+    }
+    @case ('contas') {
+      <header>
+        <h1>Contas e instâncias</h1>
+        <span class="muted"
+          >Os tokens ficam no cofre de senhas do sistema, nunca em arquivos do app.</span
+        >
+      </header>
+      <div class="table">
+        <div class="tr">
+          <span class="online" [class.off]="!accounts.github()" aria-hidden="true"></span>
+          <span class="grow">GitHub.com</span>
+          @if (accounts.github(); as a) {
+            <span class="muted">{{ a.login }}</span>
+            <button type="button" class="small" (click)="accounts.disconnect('github.com')">
+              Desconectar
+            </button>
+          } @else {
+            <span class="muted">não conectado</span>
+            <button type="button" class="small primary" (click)="accounts.connect('github.com')">
+              Conectar
+            </button>
+          }
+        </div>
+        <div class="tr">
+          <span class="online off" aria-hidden="true"></span>
+          <span class="grow">GitLab.com, Self-Managed ou Dedicated</span>
+          <span class="muted">em breve</span>
+        </div>
+      </div>
+    }
+    @case ('branches') {
+      <header>
+        <h1>Padrões de nome de branch</h1>
+        <span class="muted"
+          >Usados pelo botão Branch e, depois, ao criar uma branch a partir de uma issue.</span
+        >
+      </header>
+
+      <section>
+        <div class="head-row">
+          <h2>Padrões</h2>
+          <button type="button" (click)="addPattern()">+ Novo padrão</button>
+        </div>
+        <div class="table">
+          <div class="tr th">
+            <span>Tipo</span><span>Padrão</span><span>Exemplo</span><span></span>
+          </div>
+          @for (p of settings.value().patterns; track $index; let i = $index) {
+            <div class="tr grid">
+              <input
+                class="text-input mono"
+                type="text"
+                [attr.aria-label]="'Tipo do padrão ' + (i + 1)"
+                [value]="p.type"
+                (change)="setPattern(i, { type: $any($event.target).value.trim() })"
+              />
+              <input
+                class="text-input mono"
+                type="text"
+                [attr.aria-label]="'Padrão ' + p.type"
+                [value]="p.pattern"
+                (input)="setPattern(i, { pattern: $any($event.target).value })"
+              />
+              <span class="example mono">{{ example(p) }}</span>
+              <span class="row-actions">
+                @if (settings.value().defaultType === p.type) {
+                  <span class="badge">padrão</span>
+                } @else {
+                  <button
+                    type="button"
+                    class="small ghost"
+                    (click)="settings.update({ defaultType: p.type })"
+                  >
+                    Tornar padrão
+                  </button>
+                  <button type="button" class="small ghost" (click)="removePattern(i)">
+                    Remover
+                  </button>
+                }
+              </span>
+            </div>
+          }
+        </div>
+        <div class="vars">
+          Variáveis:
+          <code>{{ '{' }}PROJETO{{ '}' }}</code>
+          <code>{{ '{' }}ISSUE{{ '}' }}</code>
+          <code>{{ '{' }}TITULO{{ '}' }}</code>
+          <code>{{ '{' }}USUARIO{{ '}' }}</code>
+          <code>{{ '{' }}DATA{{ '}' }}</code>
+        </div>
+      </section>
+
+      @if (repos().length) {
+        <section>
+          <h2>Chave do projeto por repositório</h2>
+          <span class="muted"
+            >É o valor de {{ '{' }}PROJETO{{ '}' }}. Sugerido a partir do nome.</span
+          >
+          <div class="keys">
+            @for (r of repos(); track r) {
+              <span>{{ r }}</span>
+              <input
+                class="text-input mono"
+                type="text"
+                [attr.aria-label]="'Chave do projeto ' + r"
+                [placeholder]="suggested(r)"
+                [value]="keyOf(r)"
+                (change)="setKey(r, $any($event.target).value)"
+              />
+            }
+          </div>
+        </section>
+      }
+
+      <section>
+        <h2>Regras</h2>
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="settings.value().rules.slugTitle"
+            (change)="setRule('slugTitle', $any($event.target).checked)"
+          />Converter {{ '{' }}TITULO{{ '}' }} para minúsculas, sem acentos e com hífens</label
+        >
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="settings.value().rules.limit60"
+            (change)="setRule('limit60', $any($event.target).checked)"
+          />Limitar o nome a 60 caracteres</label
+        >
+      </section>
+    }
+    @case ('atalhos') {
+      <header>
+        <h1>Atalhos</h1>
+      </header>
+      <div class="table">
+        @for (s of shortcuts; track s[0]) {
+          <div class="tr">
+            <span class="grow">{{ s[1] }}</span>
+            <kbd>{{ s[0] }}</kbd>
+          </div>
+        }
+      </div>
+    }
+  }
+  <p class="saved muted">Alterações salvas automaticamente.</p>
+</main>

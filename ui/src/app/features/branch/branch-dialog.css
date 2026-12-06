@@ -1,0 +1,59 @@
+.modal {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.types {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.chips {
+  flex: 1;
+}
+
+.chip {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  color: var(--accent-text);
+  font-size: 12px;
+}
+
+.link:hover:not(:disabled) {
+  background: none;
+  color: var(--accent-soft);
+}
+
+.field input {
+  font-family: var(--font-mono);
+}
+
+.small-text {
+  font-size: 12px;
+}
+
+.from {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.from code {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  font-size: 12px;
+}

@@ -7,6 +7,7 @@ import { IpcService } from '../../core/ipc/ipc.service';
 import { CommitData } from '../../core/repo/commit-data';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
+import { BranchDialogService } from '../branch/branch-dialog.service';
 
 const RESET_TEXT: Record<ResetMode, string> = {
   soft: 'mantém as alterações no stage',
@@ -26,6 +27,7 @@ export class CommitPanel {
   protected readonly store = inject(RepoStore);
 
   protected readonly data = inject(CommitData);
+  private readonly branches = inject(BranchDialogService);
   protected readonly details = this.data.details;
   protected readonly files = this.data.files;
 
@@ -82,19 +84,9 @@ export class CommitPanel {
     return { repo: repo.id, rev };
   }
 
-  protected async createBranch(): Promise<void> {
-    const r = await this.dialogs.open({
-      title: 'Nova branch a partir deste commit',
-      fields: [{ label: 'Nome da branch', placeholder: 'feature/minha-mudanca' }],
-      checks: [{ label: 'Mudar para a nova branch', value: true }],
-      confirmText: 'Criar',
-    });
-    const name = r?.values[0]?.trim();
-    if (!r || !name) return;
-    const { repo, rev } = this.ctx();
-    await this.store.run(() =>
-      this.ipc.call('create_branch', { repo, name, start: rev, switch: r.checks[0] }),
-    );
+  protected createBranch(): void {
+    const rev = this.store.selectedCommit();
+    if (rev) this.branches.open({ start: rev, startLabel: rev.slice(0, 7) });
   }
 
   protected async createTag(): Promise<void> {

@@ -1,0 +1,79 @@
+<div class="modal-backdrop" aria-hidden="true" (click)="dialog.close()"></div>
+<form
+  class="modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="branch-title"
+  (submit)="$event.preventDefault(); create()"
+>
+  <div class="modal-head">
+    <h1 id="branch-title">Nova branch</h1>
+    <button type="button" class="modal-close" aria-label="Fechar" (click)="dialog.close()">
+      ✕
+    </button>
+  </div>
+  <div class="modal-body">
+    <div class="types">
+      <span class="label">Padrão</span>
+      <div class="chips" role="group" aria-label="Tipo da branch">
+        @for (p of settings.value().patterns; track p.type) {
+          <button
+            type="button"
+            class="chip"
+            [attr.aria-pressed]="type() === p.type"
+            [title]="p.pattern"
+            (click)="pick(p.type)"
+          >
+            {{ p.type }}
+          </button>
+        }
+        <button
+          type="button"
+          class="chip"
+          [attr.aria-pressed]="type() === undefined"
+          (click)="pick(undefined)"
+        >
+          livre
+        </button>
+      </div>
+      <button type="button" class="link" (click)="dialog.close(); editPatterns.emit()">
+        Editar padrões
+      </button>
+    </div>
+
+    <label class="field">
+      Nome da branch
+      <input
+        #nameInput
+        class="mono"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        [value]="name()"
+        (input)="name.set($any($event.target).value)"
+      />
+    </label>
+    @if (error(); as e) {
+      <span class="danger-text small-text">{{ e }}</span>
+    }
+
+    <div class="from">
+      <span class="label">A partir de</span>
+      <code>{{ req()?.startLabel }}</code>
+    </div>
+
+    <label class="check"
+      ><input
+        type="checkbox"
+        [checked]="switchTo()"
+        (change)="switchTo.set($any($event.target).checked)"
+      />Trocar para a nova branch (git switch -c)</label
+    >
+  </div>
+  <div class="modal-foot">
+    <button type="button" (click)="dialog.close()">Cancelar</button>
+    <button type="submit" class="primary" [disabled]="!name().trim() || !!error() || store.busy()">
+      {{ switchTo() ? 'Criar e trocar' : 'Criar branch' }}
+    </button>
+  </div>
+</form>

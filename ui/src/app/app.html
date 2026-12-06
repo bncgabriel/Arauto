@@ -95,25 +95,37 @@
 
   @if (store.tabs().length) {
     <div class="repo-tabs" role="tablist" aria-label="Repositórios abertos" data-tauri-drag-region>
-      @for (t of store.tabs(); track t.path) {
+      @for (t of store.tabs(); track t.path; let i = $index) {
+        @let active = store.repo()?.path === t.path;
         <div
           class="repo-tab"
           role="tab"
           tabindex="0"
-          [attr.aria-selected]="store.repo()?.path === t.path"
-          [class.active]="store.repo()?.path === t.path"
-          [title]="t.path"
+          [attr.aria-selected]="active"
+          [class.active]="active"
+          [title]="t.path + (i < 9 ? ' (Ctrl ' + (i + 1) + ')' : '')"
           (click)="openTab(t.path)"
           (keydown.enter)="openTab(t.path)"
         >
-          <span>{{ t.name }}</span>
-          @if (t.provider) {
-            <span class="provider">{{ t.provider }}</span>
+          <span class="tab-dot" [style.background]="lane(t.name)" aria-hidden="true"></span>
+          <span class="tab-name">{{ t.name }}</span>
+          @if (t.branch) {
+            <span class="tab-branch">{{ t.branch }}</span>
+          }
+          @if (active && t.changes) {
+            <span class="tab-badge" [title]="t.changes + ' arquivos alterados'">{{
+              t.changes
+            }}</span>
+          }
+          @if (t.behind) {
+            <span class="tab-behind" [title]="t.behind + ' commits para baixar'"
+              >↓{{ t.behind }}</span
+            >
           }
           <button
             type="button"
             class="tab-close"
-            [attr.aria-label]="'Fechar ' + t.name"
+            [attr.aria-label]="'Fechar aba ' + t.name"
             (click)="closeTab($event, t.path)"
           >
             ×
@@ -123,11 +135,15 @@
       <button
         type="button"
         class="tab-add"
-        aria-label="Abrir repositório"
+        aria-label="Abrir outro repositório em nova aba"
         title="Abrir repositório (Ctrl+O)"
         (click)="openRepo()"
       >
         +
+      </button>
+      <span class="drag-fill" data-tauri-drag-region></span>
+      <button type="button" class="switch-repo" (click)="openPalette()">
+        Alternar repositório <kbd>Ctrl P</kbd>
       </button>
     </div>
   }
@@ -357,7 +373,7 @@
 
       <span class="fill"></span>
 
-      <form class="search" (submit)="search($event)">
+      <button type="button" class="search" (click)="openPalette()">
         <svg
           width="15"
           height="15"
@@ -371,29 +387,9 @@
           <circle cx="7" cy="7" r="4.5" />
           <path d="M10.5 10.5 14 14" />
         </svg>
-        <input
-          id="search"
-          type="search"
-          placeholder="Buscar commits por mensagem, autor ou SHA"
-          aria-label="Buscar commits"
-          [value]="query()"
-          (input)="query.set($any($event.target).value)"
-        />
+        <span class="search-text">Buscar commits, branches, repositórios ou comandos</span>
         <kbd>Ctrl K</kbd>
-        @if (hits(); as list) {
-          <div class="hits" role="listbox">
-            @for (h of list; track h.id) {
-              <button type="button" role="option" aria-selected="false" (click)="pick(h)">
-                <code>{{ h.id.slice(0, 7) }}</code>
-                <span class="hit-summary">{{ h.summary }}</span>
-                <span class="muted">{{ h.author_name }} · {{ date(h.author_time) }}</span>
-              </button>
-            } @empty {
-              <p class="muted">Nada encontrado.</p>
-            }
-          </div>
-        }
-      </form>
+      </button>
 
       @if (store.forge()) {
         @if (store.account(); as a) {
@@ -456,7 +452,15 @@
     </section>
   }
 
-  @if (store.repo(); as r) {
+  @if (settingsSection(); as section) {
+    <app-settings-page
+      class="page"
+      [section]="section"
+      (sectionChange)="settingsSection.set($event)"
+      [version]="info.value()?.version"
+      (closed)="settingsSection.set(undefined)"
+    />
+  } @else if (store.repo(); as r) {
     <main class="workspace">
       <app-sidebar (connect)="connectGitHub()" (disconnect)="disconnectGitHub()" />
       <section class="center">
@@ -480,46 +484,19 @@
         }
       </aside>
     </main>
+  } @else if (inTauri) {
+    <app-home
+      class="page"
+      [info]="info.value()"
+      (openRepo)="openRepo()"
+      (cloneRepo)="cloneRepo()"
+      (initRepo)="initRepo()"
+    />
   } @else {
-    <main class="home">
-      @if (!inTauri) {
-        <p class="muted">
-          Interface rodando fora do Tauri: os comandos do núcleo não estão disponíveis.
-        </p>
-      } @else {
-        <div class="home-card">
-          <h1>Arauto</h1>
-          <p class="muted">
-            Abra um repositório Git para ver o histórico, as branches e as alterações.
-          </p>
-          <div class="home-actions">
-            <button type="button" class="primary" (click)="openRepo()">Abrir repositório</button>
-            <button type="button" (click)="cloneRepo()">Clonar</button>
-            <button type="button" (click)="initRepo()">Criar novo</button>
-          </div>
-          @if (store.recent().length) {
-            <h2 class="section-label">Recentes</h2>
-            <ul class="recent">
-              @for (p of store.recent(); track p) {
-                <li>
-                  <button type="button" class="recent-open" (click)="store.open(p)" [title]="p">
-                    <span class="recent-name">{{ p.split('/').pop() }}</span>
-                    <span class="recent-path mono">{{ p }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="small ghost"
-                    (click)="store.forget(p)"
-                    aria-label="Remover da lista"
-                  >
-                    ×
-                  </button>
-                </li>
-              }
-            </ul>
-          }
-        </div>
-      }
+    <main class="page">
+      <p class="muted">
+        Interface rodando fora do Tauri: os comandos do núcleo não estão disponíveis.
+      </p>
     </main>
   }
 
@@ -569,4 +546,17 @@
   </footer>
 </div>
 
+@if (cloneOpen()) {
+  <app-clone-dialog (closed)="cloneOpen.set(false)" />
+}
+@if (branchDialog.request()) {
+  <app-branch-dialog (editPatterns)="openSettings('branches')" />
+}
+@if (palette() !== undefined) {
+  <app-palette
+    [commands]="commands()"
+    [initial]="palette() ?? ''"
+    (closed)="palette.set(undefined)"
+  />
+}
 <app-dialog-host />

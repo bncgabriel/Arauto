@@ -412,19 +412,36 @@ pub async fn delete_remote_branch(
     .map(drop)
 }
 
-pub async fn clone(git: &GitCli, url: &str, dest: &Path, ctx: &JobContext) -> Result<(), AppError> {
+/// Opções do clone.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CloneOptions {
+    /// Clona também os submódulos (`--recurse-submodules`).
+    pub submodules: bool,
+    /// Só o último commit (`--depth 1`).
+    pub shallow: bool,
+}
+
+pub async fn clone(
+    git: &GitCli,
+    url: &str,
+    dest: &Path,
+    opts: CloneOptions,
+    ctx: &JobContext,
+) -> Result<(), AppError> {
     let parent = dest
         .parent()
         .ok_or_else(|| AppError::new(ErrorCode::Io, "destino inválido"))?;
     std::fs::create_dir_all(parent)?;
     let dest = dest.to_string_lossy();
-    git.run_job(
-        parent,
-        &["clone", "--progress", "--", arg(url)?, &dest],
-        ctx,
-    )
-    .await
-    .map(drop)
+    let mut args = vec!["clone", "--progress"];
+    if opts.submodules {
+        args.push("--recurse-submodules");
+    }
+    if opts.shallow {
+        args.extend(["--depth", "1"]);
+    }
+    args.extend(["--", arg(url)?, &dest]);
+    git.run_job(parent, &args, ctx).await.map(drop)
 }
 
 pub async fn init(git: &GitCli, path: &Path) -> Result<(), AppError> {

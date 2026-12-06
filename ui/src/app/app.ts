@@ -13,17 +13,25 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 import type { PendingOp } from './core/ipc/bindings/PendingOp';
-import type { SearchHit } from './core/ipc/bindings/SearchHit';
 import { IpcService } from './core/ipc/ipc.service';
+import { AccountsStore } from './core/forge/accounts.store';
 import { AvatarCache, initials } from './core/graph/avatars';
 import { JobsStore } from './core/jobs/jobs.store';
 import { RepoStore } from './core/repo/repo.store';
 import { DialogHost } from './core/ui/dialog-host/dialog-host';
+import { SettingsStore } from './core/settings/settings.store';
 import { DialogService } from './core/ui/dialog.service';
+import { laneFor } from './core/ui/format';
 import { ChangesPanel } from './features/changes/changes-panel';
+import { BranchDialog } from './features/branch/branch-dialog';
+import { BranchDialogService } from './features/branch/branch-dialog.service';
+import { CloneDialog } from './features/clone/clone-dialog';
 import { CommitPanel } from './features/commit/commit-panel';
 import { DiffPanel } from './features/diff/diff-panel';
 import { GraphView } from './features/graph/graph-view';
+import { Home } from './features/home/home';
+import { Palette } from './features/palette/palette';
+import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
 import { Sidebar } from './features/sidebar/sidebar';
 
 const DIFF_HEIGHT_KEY = 'arauto.diffHeight';
@@ -46,7 +54,19 @@ const PENDING_LABEL: Record<PendingOp, string> = {
 
 @Component({
   selector: 'app-root',
-  imports: [GraphView, Sidebar, ChangesPanel, CommitPanel, DiffPanel, DialogHost],
+  imports: [
+    GraphView,
+    Sidebar,
+    ChangesPanel,
+    CommitPanel,
+    DiffPanel,
+    DialogHost,
+    Home,
+    CloneDialog,
+    BranchDialog,
+    Palette,
+    SettingsPage,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -61,6 +81,8 @@ export class App {
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
   protected readonly avatars = inject(AvatarCache);
+  protected readonly accounts = inject(AccountsStore);
+  protected readonly settings = inject(SettingsStore);
 
   protected readonly inTauri = this.ipc.available;
   protected readonly info = resource({
@@ -71,8 +93,18 @@ export class App {
   protected readonly openMenu = signal<string | undefined>(undefined);
   /** Altura do diff embaixo do grafo, em px. */
   protected readonly diffHeight = signal(Number(localStorage.getItem(DIFF_HEIGHT_KEY)) || 320);
-  protected readonly query = signal('');
-  protected readonly hits = signal<SearchHit[] | undefined>(undefined);
+  protected readonly branchDialog = inject(BranchDialogService);
+  protected readonly cloneOpen = signal(false);
+  /** Command palette aberta, com o texto inicial. */
+  protected readonly palette = signal<string | undefined>(undefined);
+  /** Tela de configurações aberta, na seção indicada. */
+  protected readonly settingsSection = signal<SettingsSection | undefined>(undefined);
+  /** Comandos da palette: os itens dos menus. */
+  protected readonly commands = computed(() =>
+    this.menus().flatMap((m) =>
+      m.items.map((i) => ({ ...i, shortcut: i.shortcut?.replaceAll('+', ' ') })),
+    ),
+  );
 
   protected readonly progress = computed(() => {
     const job = this.jobs.active()[0];
@@ -104,8 +136,9 @@ export class App {
         label: 'Arquivo',
         items: [
           { label: 'Abrir repositório…', shortcut: 'Ctrl+O', run: () => this.openRepo() },
-          { label: 'Clonar…', run: () => this.cloneRepo() },
-          { label: 'Novo repositório…', run: () => this.initRepo() },
+          { label: 'Clonar…', shortcut: 'Ctrl+Shift+O', run: () => this.cloneRepo() },
+          { label: 'Novo repositório…', shortcut: 'Ctrl+Alt+N', run: () => this.initRepo() },
+          { label: 'Configurações', shortcut: 'Ctrl+,', run: () => this.openSettings() },
           {
             label: 'Fechar repositório',
             disabled: !repo,
@@ -119,7 +152,8 @@ export class App {
         items: [
           { label: 'Desfazer', shortcut: 'Ctrl+Z', disabled: true, run: () => undefined },
           { label: 'Refazer', shortcut: 'Ctrl+Shift+Z', disabled: true, run: () => undefined },
-          { label: 'Buscar', shortcut: 'Ctrl+K', disabled: !repo, run: () => this.focusSearch() },
+          { label: 'Buscar e comandos', shortcut: 'Ctrl+K', run: () => this.openPalette() },
+          { label: 'Alternar repositório', shortcut: 'Ctrl+P', run: () => this.openPalette() },
         ],
       },
       {
@@ -128,7 +162,12 @@ export class App {
           { label: 'Fetch', disabled: !repo, run: () => this.fetch() },
           { label: 'Pull', disabled: !repo, run: () => this.pull() },
           { label: 'Push', disabled: !repo, run: () => this.push() },
-          { label: 'Nova branch…', disabled: !repo, run: () => this.newBranch() },
+          {
+            label: 'Nova branch…',
+            shortcut: 'Ctrl+B',
+            disabled: !repo,
+            run: () => this.newBranch(),
+          },
           {
             label: 'Guardar alterações (stash)…',
             disabled: !this.store.changeCount(),
@@ -150,10 +189,11 @@ export class App {
         label: 'Exibir',
         items: [
           {
-            label: this.avatars.choice()
-              ? 'Esconder fotos dos autores'
-              : 'Mostrar fotos dos autores',
-            run: () => this.avatars.choose(!this.avatars.choice()),
+            label:
+              this.avatars.choice() === 'on'
+                ? 'Esconder fotos dos autores'
+                : 'Mostrar fotos dos autores',
+            run: () => this.avatars.choose(this.avatars.choice() !== 'on'),
           },
           {
             label: 'Alterações locais',
@@ -181,8 +221,11 @@ export class App {
 
   constructor() {
     if (!this.inTauri) return;
+    void this.accounts.load();
+    // Repositório pedido na linha de comando; senão, as abas da última sessão.
     void this.ipc.call('startup_repo').then((path) => {
       if (path) void this.store.open(path);
+      else if (this.settings.value().reopenTabs) void this.store.restoreSession();
     });
     // Repositório recém-aberto sem alterações locais: começa no commit do HEAD.
     let started: number | undefined;
@@ -215,20 +258,19 @@ export class App {
     if (typeof path === 'string') await this.store.init(path);
   }
 
-  protected async cloneRepo(): Promise<void> {
-    const r = await this.dialogs.open({
-      title: 'Clonar repositório',
-      fields: [
-        { label: 'URL', placeholder: 'https://github.com/usuario/projeto.git' },
-        {
-          label: 'Pasta de destino (caminho completo)',
-          placeholder: '/home/voce/projetos/projeto',
-        },
-      ],
-      confirmText: 'Clonar',
-    });
-    const [url, dest] = (r?.values ?? []).map((v) => v.trim());
-    if (url && dest) await this.store.clone(url, dest);
+  protected cloneRepo(): void {
+    this.settingsSection.set(undefined);
+    this.cloneOpen.set(true);
+  }
+
+  protected openPalette(initial = ''): void {
+    this.closeMenus();
+    this.palette.set(initial);
+  }
+
+  protected openSettings(section: SettingsSection = 'geral'): void {
+    this.closeMenus();
+    this.settingsSection.set(section);
   }
 
   protected toggleMenu(event: Event, name: string): void {
@@ -262,7 +304,10 @@ export class App {
         : w.close());
   }
 
+  protected readonly lane = laneFor;
+
   protected openTab(path: string): void {
+    this.settingsSection.set(undefined);
     if (this.store.repo()?.path !== path) void this.store.open(path);
   }
 
@@ -292,10 +337,6 @@ export class App {
     if (forge && branch) {
       void openUrl(`${forge.web_url}/compare/${encodeURIComponent(branch)}?expand=1`);
     }
-  }
-
-  protected focusSearch(): void {
-    document.querySelector<HTMLInputElement>('#search')?.focus();
   }
 
   /** Arrasta a divisória entre o grafo e o diff. */
@@ -361,56 +402,23 @@ export class App {
     );
   }
 
-  protected async newBranch(): Promise<void> {
-    const name = await this.dialogs.prompt(
-      'Nova branch a partir do HEAD',
-      { label: 'Nome', placeholder: 'feature/minha-mudanca' },
-      'Criar e mudar',
-    );
-    if (name) {
-      await this.store.run(() =>
-        this.ipc.call('create_branch', { repo: this.repoId(), name, start: 'HEAD', switch: true }),
-      );
-    }
-  }
-
-  /** Conecta a conta do GitHub com um token pessoal, guardado no cofre do sistema. */
-  protected async connectGitHub(): Promise<boolean> {
-    const forge = this.store.forge();
-    if (!forge) return false;
-    const r = await this.dialogs.open({
-      title: 'Conectar ao GitHub',
-      message:
-        'Cole um token pessoal (personal access token). Ele fica no cofre de senhas do sistema ' +
-        'e é usado para push, pull e fetch por HTTPS e, depois, pelos pull requests.\n' +
-        'Token fine-grained: dê acesso ao repositório com "Contents: Read and write" ' +
-        'e "Pull requests: Read and write". Token clássico: escopo "repo".',
-      help: 'https://github.com/settings/personal-access-tokens/new',
-      fields: [{ label: 'Token', placeholder: 'github_pat_… ou ghp_…', secret: true }],
-      confirmText: 'Conectar',
+  /** Nova branch a partir do HEAD, com os padrões de nome. */
+  protected newBranch(type?: string): void {
+    if (!this.store.repo()) return;
+    const branch = this.store.currentBranch();
+    this.branchDialog.open({
+      start: 'HEAD',
+      startLabel: branch ? `HEAD (${branch})` : 'HEAD',
+      type,
     });
-    const token = r?.values[0]?.trim();
-    if (!token) return false;
-    const account = await this.store.run(() =>
-      this.ipc.call('forge_login', { host: forge.host, token }),
-    );
-    if (account) this.store.account.set(account);
-    return !!account;
   }
 
-  protected async disconnectGitHub(): Promise<void> {
-    const forge = this.store.forge();
-    const account = this.store.account();
-    if (!forge || !account) return;
-    const ok = await this.dialogs.confirm(
-      `Desconectar ${account.login}?`,
-      'O token é apagado do cofre de senhas do sistema. Ele continua válido no GitHub até você revogá-lo lá.',
-      'Desconectar',
-      true,
-    );
-    if (!ok) return;
-    await this.store.run(() => this.ipc.call('forge_logout', { host: forge.host }));
-    this.store.account.set(undefined);
+  protected connectGitHub(): Promise<boolean> {
+    return this.accounts.connect();
+  }
+
+  protected disconnectGitHub(): Promise<void> {
+    return this.accounts.disconnect();
   }
 
   /** Erro de login numa operação de rede: conecta a conta e tenta de novo uma vez. */
@@ -439,41 +447,24 @@ export class App {
     );
   }
 
-  protected async search(event: Event): Promise<void> {
-    event.preventDefault();
-    const q = this.query().trim();
-    if (!q) {
-      this.hits.set(undefined);
-      return;
-    }
-    const found = await this.store.run(() =>
-      this.ipc.call('graph_search', { repo: this.repoId(), query: q }),
-    );
-    this.hits.set(found ?? []);
-  }
-
-  protected pick(hit: SearchHit): void {
-    this.store.jumpTo.set({ index: hit.index });
-    this.store.selectedCommit.set(hit.id);
-    this.hits.set(undefined);
-  }
-
   protected shortcut(event: KeyboardEvent): void {
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (mod && (key === 'k' || key === 'f') && this.store.repo()) {
+    const take = (fn: () => unknown) => {
       event.preventDefault();
-      this.focusSearch();
-    } else if (mod && key === 'o') {
-      event.preventDefault();
-      void this.openRepo();
-    } else if (mod && key === 'q') {
-      event.preventDefault();
-      this.windowAction('close');
-    } else if (event.key === 'Escape') {
-      this.closeMenus();
-      this.hits.set(undefined);
-    }
+      void fn();
+    };
+    if (mod && (key === 'k' || key === 'p')) take(() => this.openPalette());
+    else if (mod && event.shiftKey && key === 'o') take(() => this.cloneRepo());
+    else if (mod && event.altKey && key === 'n') take(() => this.initRepo());
+    else if (mod && key === 'o') take(() => this.openRepo());
+    else if (mod && key === 'b' && this.store.repo()) take(() => this.newBranch());
+    else if (mod && key === ',') take(() => this.openSettings());
+    else if (mod && key === 'q') take(() => this.windowAction('close'));
+    else if (mod && /^[1-9]$/.test(event.key)) {
+      const tab = this.store.tabs()[Number(event.key) - 1];
+      if (tab) take(() => this.openTab(tab.path));
+    } else if (event.key === 'Escape') this.closeMenus();
   }
 
   protected date(seconds: number | bigint): string {

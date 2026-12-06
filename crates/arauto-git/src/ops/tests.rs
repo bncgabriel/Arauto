@@ -403,7 +403,7 @@ async fn push_fetch_pull_against_local_remote() {
         git.clone(),
     );
     q2.submit("x", JobKind::Write, "clone", move |c| async move {
-        clone(&git2, &url, &other2, &c).await
+        clone(&git2, &url, &other2, CloneOptions::default(), &c).await
     })
     .1
     .await
@@ -465,4 +465,35 @@ async fn paths_are_literal_not_globs() {
         .await
         .unwrap();
     assert_eq!(d.path, "outro.txt");
+}
+
+#[tokio::test]
+async fn shallow_clone_brings_only_the_last_commit() {
+    let (d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "um").await;
+    commit_file(&git, &p, "a.txt", "2\n", "dois").await;
+    let dest = d.path().join("raso");
+    // Clone local ignora --depth; com file:// ele vale.
+    let url = format!("file://{}", p.display());
+    let (git2, dest2) = (git.clone(), dest.clone());
+    let opts = CloneOptions {
+        shallow: true,
+        ..CloneOptions::default()
+    };
+    JobQueue::new()
+        .submit("x", JobKind::Write, "clone", move |c| async move {
+            clone(&git2, &url, &dest2, opts, &c).await
+        })
+        .1
+        .await
+        .unwrap()
+        .unwrap();
+    let count = git
+        .read(&dest, &["rev-list", "--count", "HEAD"])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_owned();
+    assert_eq!(count, "1");
 }

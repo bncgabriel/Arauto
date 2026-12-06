@@ -10,6 +10,10 @@ export type AppInfo = { version: string, min_git_version: string,
  */
 git_version?: string, 
 /**
+ * Onde o `git` foi encontrado.
+ */
+git_path?: string, 
+/**
  * Problema com o `git` do sistema, com a ação sugerida.
  */
 git_error?: AppError, };

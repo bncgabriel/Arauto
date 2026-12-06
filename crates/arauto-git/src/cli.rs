@@ -86,6 +86,28 @@ impl GitCli {
         self.version
     }
 
+    /// Caminho completo do executável, procurado no PATH quando o programa
+    /// foi dado só pelo nome.
+    pub fn program_path(&self) -> PathBuf {
+        if self.program.components().count() > 1 {
+            return self.program.clone();
+        }
+        let exts: &[&str] = if cfg!(windows) {
+            &["exe", "cmd"]
+        } else {
+            &[""]
+        };
+        std::env::var_os("PATH")
+            .into_iter()
+            .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+            .flat_map(|dir| {
+                exts.iter()
+                    .map(move |ext| dir.join(&self.program).with_extension(ext))
+            })
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| self.program.clone())
+    }
+
     /// Valor de `credential.helper` acrescentado aos comandos de rede
     /// (ex.: `!'/caminho/arauto' --git-credential`).
     pub fn with_credential_helper(mut self, helper: Option<String>) -> Self {
