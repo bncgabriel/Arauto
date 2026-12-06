@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  linkedSignal,
+  output,
+} from '@angular/core';
 
 import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import type { HunkAction } from '../../core/ipc/bindings/HunkAction';
@@ -8,6 +15,8 @@ export interface HunkRequest {
   index: number;
   header: string;
   action: HunkAction;
+  /** Só estas linhas (índices em `hunk.lines`); sem elas, o trecho todo. */
+  lines?: number[];
 }
 
 /**
@@ -32,11 +41,40 @@ export class DiffView {
     this.split() ? this.diff().hunks.map((h) => splitLines(h.lines)) : [],
   );
 
+  /** Linhas marcadas por trecho; limpa quando o diff muda. */
+  protected readonly picked = linkedSignal<FileDiff, Map<number, Set<number>>>({
+    source: () => this.diff(),
+    computation: () => new Map(),
+  });
+
+  /** Dá para marcar linhas (alterações locais, no modo unificado). */
+  protected readonly selectable = computed(() => this.mode() !== 'readonly' && !this.split());
+
+  protected isPicked(hunk: number, line: number): boolean {
+    return this.picked().get(hunk)?.has(line) ?? false;
+  }
+
+  protected pickedCount(hunk: number): number {
+    return this.picked().get(hunk)?.size ?? 0;
+  }
+
+  protected toggle(hunk: number, line: number): void {
+    this.picked.update((m) => {
+      const next = new Map(m);
+      const set = new Set(next.get(hunk));
+      if (set.has(line)) set.delete(line);
+      else set.add(line);
+      next.set(hunk, set);
+      return next;
+    });
+  }
+
   protected sign(kind: string): string {
     return kind === 'add' ? '+' : kind === 'del' ? '−' : '';
   }
 
   protected act(index: number, header: string, action: HunkAction): void {
-    this.hunk.emit({ index, header, action });
+    const lines = [...(this.picked().get(index) ?? [])].sort((a, b) => a - b);
+    this.hunk.emit(lines.length ? { index, header, action, lines } : { index, header, action });
   }
 }

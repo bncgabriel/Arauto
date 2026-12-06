@@ -34,7 +34,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
 async fn commit_file(git: &GitCli, p: &Path, file: &str, content: &str, msg: &str) {
     std::fs::write(p.join(file), content).unwrap();
     stage(git, p, &[file.to_owned()]).await.unwrap();
-    commit(git, p, msg, false).await.unwrap();
+    commit(git, p, msg, false, None).await.unwrap();
 }
 
 async fn head_subject(git: &GitCli, p: &Path) -> String {
@@ -47,15 +47,35 @@ async fn head_subject(git: &GitCli, p: &Path) -> String {
 }
 
 #[tokio::test]
+async fn commit_settings_read_signing_and_hook() {
+    let (_d, git, p) = setup().await;
+    let s = commit_settings(&git, &p).await.unwrap();
+    assert!(!s.pre_commit_hook);
+    git.write(&p, &["config", "commit.gpgsign", "true"])
+        .await
+        .unwrap();
+    git.write(&p, &["config", "gpg.format", "ssh"])
+        .await
+        .unwrap();
+    let hooks = p.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\nexit 0\n").unwrap();
+    let s = commit_settings(&git, &p).await.unwrap();
+    assert!(s.sign);
+    assert_eq!(s.sign_format, "ssh");
+    assert!(s.pre_commit_hook);
+}
+
+#[tokio::test]
 async fn commit_amend_branch_and_checkout() {
     let (_d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "1\n", "primeiro").await;
     assert!(
-        commit(&git, &p, "   ", false).await.is_err(),
+        commit(&git, &p, "   ", false, None).await.is_err(),
         "mensagem vazia"
     );
 
-    commit(&git, &p, "primeiro (corrigido)\n\ncorpo", true)
+    commit(&git, &p, "primeiro (corrigido)\n\ncorpo", true, Some(false))
         .await
         .unwrap();
     assert_eq!(head_subject(&git, &p).await, "primeiro (corrigido)");

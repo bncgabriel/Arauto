@@ -209,6 +209,70 @@ impl FileDiff {
         }
         Some(patch)
     }
+
+    /// Patch com só as linhas `selected` (índices em `hunk.lines`) do hunk
+    /// `index`. As outras mudanças ficam como estão no lado que o patch
+    /// precisa encontrar: aplicando para frente (stage), remoção não marcada
+    /// vira contexto e adição não marcada sai; ao contrário (unstage,
+    /// descartar), adição não marcada vira contexto e remoção não marcada sai.
+    /// `None` se nenhuma linha marcada for uma mudança.
+    fn lines_patch(&self, index: usize, selected: &[usize], reverse: bool) -> Option<String> {
+        let hunk = self.hunks.get(index)?;
+        let picked = |i: usize| selected.contains(&i);
+        if !hunk
+            .lines
+            .iter()
+            .enumerate()
+            .any(|(i, l)| picked(i) && matches!(l.kind, LineKind::Add | LineKind::Del))
+        {
+            return None;
+        }
+        let mut body = String::new();
+        let (mut old_len, mut new_len) = (0u32, 0u32);
+        let mut kept_previous = false;
+        for (i, l) in hunk.lines.iter().enumerate() {
+            let prefix = match (l.kind, picked(i), reverse) {
+                (LineKind::Context, ..) => Some(' '),
+                (LineKind::Add, true, _) => Some('+'),
+                (LineKind::Del, true, _) => Some('-'),
+                (LineKind::Del, false, false) | (LineKind::Add, false, true) => Some(' '),
+                (LineKind::Add, false, false) | (LineKind::Del, false, true) => None,
+                (LineKind::NoNewline, ..) => {
+                    if kept_previous {
+                        body.push_str(&l.text);
+                        body.push('\n');
+                    }
+                    continue;
+                }
+            };
+            kept_previous = prefix.is_some();
+            let Some(prefix) = prefix else { continue };
+            match prefix {
+                ' ' => {
+                    old_len += 1;
+                    new_len += 1;
+                }
+                '-' => old_len += 1,
+                _ => new_len += 1,
+            }
+            body.push(prefix);
+            body.push_str(&l.text);
+            body.push('\n');
+        }
+        // Os inícios continuam os do hunk original; o `--recount` do apply
+        // confere as contagens.
+        let (old_start, new_start) = hunk_start(&hunk.header);
+        let mut patch = String::new();
+        for h in &self.header {
+            patch.push_str(h);
+            patch.push('\n');
+        }
+        patch.push_str(&format!(
+            "@@ -{old_start},{old_len} +{new_start},{new_len} @@\n"
+        ));
+        patch.push_str(&body);
+        Some(patch)
+    }
 }
 
 /// `--no-ext-diff` e `--no-textconv`: não executar programas definidos na
@@ -434,6 +498,31 @@ pub async fn apply_hunk(
     expected_header: &str,
     action: HunkAction,
 ) -> Result<(), AppError> {
+    apply(git, repo, path, index, expected_header, None, action).await
+}
+
+/// Aplica só algumas linhas (índices em `hunk.lines`) de um hunk.
+pub async fn apply_lines(
+    git: &GitCli,
+    repo: &Path,
+    path: &str,
+    index: usize,
+    expected_header: &str,
+    lines: &[usize],
+    action: HunkAction,
+) -> Result<(), AppError> {
+    apply(git, repo, path, index, expected_header, Some(lines), action).await
+}
+
+async fn apply(
+    git: &GitCli,
+    repo: &Path,
+    path: &str,
+    index: usize,
+    expected_header: &str,
+    lines: Option<&[usize]>,
+    action: HunkAction,
+) -> Result<(), AppError> {
     let staged = action == HunkAction::Unstage;
     let diff = file_diff(git, repo, path, staged, false).await?;
     let stale = || {
@@ -449,11 +538,25 @@ pub async fn apply_hunk(
     {
         return Err(stale());
     }
-    let patch = diff.hunk_patch(index).ok_or_else(stale)?;
+    let patch = match lines {
+        None => diff.hunk_patch(index).ok_or_else(stale)?,
+        Some(lines) => diff
+            .lines_patch(index, lines, action != HunkAction::Stage)
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::GitFailed, "Nenhuma linha alterada foi marcada")
+            })?,
+    };
     let args: &[&str] = match action {
-        HunkAction::Stage => &["apply", "--cached", "--whitespace=nowarn", "-"],
-        HunkAction::Unstage => &["apply", "--cached", "-R", "--whitespace=nowarn", "-"],
-        HunkAction::Discard => &["apply", "-R", "--whitespace=nowarn", "-"],
+        HunkAction::Stage => &["apply", "--cached", "--recount", "--whitespace=nowarn", "-"],
+        HunkAction::Unstage => &[
+            "apply",
+            "--cached",
+            "-R",
+            "--recount",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        HunkAction::Discard => &["apply", "-R", "--recount", "--whitespace=nowarn", "-"],
     };
     git.run(
         repo,
@@ -633,6 +736,133 @@ Binary files a/img.png and b/img.png differ
             .unwrap();
         let content = std::fs::read_to_string(p.join("f.txt")).unwrap();
         assert!(content.contains("linha 2\n") && content.contains("linha DEZENOVE\n"));
+    }
+
+    /// Repositório com um hunk que troca duas linhas e acrescenta uma.
+    async fn repo_with_block_change() -> (tempfile::TempDir, GitCli) {
+        let (dir, git) = repo_with_two_hunks().await;
+        let p = dir.path();
+        let original: String = (1..=20).map(|i| format!("linha {i}\n")).collect();
+        let changed = original
+            .replace("linha 5\n", "linha CINCO\n")
+            .replace("linha 6\n", "linha SEIS\nlinha NOVA\n");
+        std::fs::write(p.join("f.txt"), changed).unwrap();
+        (dir, git)
+    }
+
+    fn line_index(d: &FileDiff, kind: LineKind, text: &str) -> usize {
+        d.hunks[0]
+            .lines
+            .iter()
+            .position(|l| l.kind == kind && l.text == text)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn stage_unstage_and_discard_single_lines() {
+        let (dir, git) = repo_with_block_change().await;
+        let p = dir.path();
+        let d = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        assert_eq!(d.hunks.len(), 1);
+
+        // Stage só da troca da linha 5 (a remoção e a adição dela).
+        let picked = [
+            line_index(&d, LineKind::Del, "linha 5"),
+            line_index(&d, LineKind::Add, "linha CINCO"),
+        ];
+        apply_lines(
+            &git,
+            p,
+            "f.txt",
+            0,
+            &d.hunks[0].header,
+            &picked,
+            HunkAction::Stage,
+        )
+        .await
+        .unwrap();
+        let index = git
+            .run(p, &["show", ":f.txt"], RunOpts::default())
+            .await
+            .unwrap();
+        let index = String::from_utf8_lossy(&index.stdout).into_owned();
+        // A remoção não marcada (linha 6) vira contexto antes das adições,
+        // como no `git add -p`.
+        assert!(index.contains("linha 4\nlinha 6\nlinha CINCO\nlinha 7\n"));
+        assert!(!index.contains("linha 5\n") && !index.contains("NOVA"));
+
+        // Ainda falta a linha 6 e a nova fora do stage.
+        let rest = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        assert!(rest.hunks[0].lines.iter().any(|l| l.text == "linha NOVA"));
+        assert!(
+            rest.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.kind == LineKind::Add && l.text == "linha SEIS")
+        );
+
+        // Unstage da mesma troca, linha a linha.
+        let staged = file_diff(&git, p, "f.txt", true, false).await.unwrap();
+        let picked = [
+            line_index(&staged, LineKind::Del, "linha 5"),
+            line_index(&staged, LineKind::Add, "linha CINCO"),
+        ];
+        apply_lines(
+            &git,
+            p,
+            "f.txt",
+            0,
+            &staged.hunks[0].header,
+            &picked,
+            HunkAction::Unstage,
+        )
+        .await
+        .unwrap();
+        assert!(
+            file_diff(&git, p, "f.txt", true, false)
+                .await
+                .unwrap()
+                .hunks
+                .is_empty()
+        );
+
+        // Descarta só a linha nova da árvore de trabalho.
+        let d = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        let picked = [line_index(&d, LineKind::Add, "linha NOVA")];
+        apply_lines(
+            &git,
+            p,
+            "f.txt",
+            0,
+            &d.hunks[0].header,
+            &picked,
+            HunkAction::Discard,
+        )
+        .await
+        .unwrap();
+        let content = std::fs::read_to_string(p.join("f.txt")).unwrap();
+        assert!(content.contains("linha CINCO\nlinha SEIS\nlinha 7\n"));
+
+        // Nenhuma mudança marcada: erro, nada muda.
+        let d = file_diff(&git, p, "f.txt", false, false).await.unwrap();
+        let ctx = d.hunks[0]
+            .lines
+            .iter()
+            .position(|l| l.kind == LineKind::Context)
+            .unwrap();
+        assert!(
+            apply_lines(
+                &git,
+                p,
+                "f.txt",
+                0,
+                &d.hunks[0].header,
+                &[ctx],
+                HunkAction::Stage
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]

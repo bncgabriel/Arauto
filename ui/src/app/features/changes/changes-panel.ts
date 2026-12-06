@@ -4,6 +4,7 @@ import {
   computed,
   effect,
   inject,
+  resource,
   signal,
 } from '@angular/core';
 
@@ -12,6 +13,28 @@ import type { FileChange } from '../../core/ipc/bindings/FileChange';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
+
+/** Tamanho recomendado do resumo do commit. */
+export const SUMMARY_LIMIT = 72;
+
+/** Separa a mensagem em resumo (primeira linha) e descrição. */
+export function splitMessage(message: string): { summary: string; body: string } {
+  const [summary = '', ...rest] = message.replace(/\r\n/g, '\n').split('\n');
+  return { summary: summary.trim(), body: rest.join('\n').replace(/^\n+/, '').trimEnd() };
+}
+
+/** Junta resumo e descrição com a linha em branco que o git espera. */
+export function joinMessage(summary: string, body: string): string {
+  const s = summary.trim();
+  const b = body.trim();
+  return b ? `${s}\n\n${b}` : s;
+}
+
+const SIGN_LABEL: Record<string, string> = {
+  ssh: 'Assinar com chave SSH',
+  x509: 'Assinar com certificado X.509',
+  openpgp: 'Assinar com chave GPG',
+};
 
 const KIND_LABEL: Record<ChangeKind, string> = {
   added: 'A',
@@ -34,8 +57,24 @@ export class ChangesPanel {
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
 
-  protected readonly message = signal('');
+  protected readonly summary = signal('');
+  protected readonly body = signal('');
   protected readonly amend = signal(false);
+  protected readonly limit = SUMMARY_LIMIT;
+
+  /** Assinatura e hooks do repositório. */
+  protected readonly settings = resource({
+    params: () => this.store.repo()?.id,
+    loader: ({ params }) => this.ipc.call('commit_settings', { repo: params }),
+  });
+  /** Marcado pela pessoa; sem escolha, segue `commit.gpgsign`. */
+  private readonly signChoice = signal<boolean | undefined>(undefined);
+  protected readonly sign = computed(
+    () => this.signChoice() ?? this.settings.value()?.sign ?? false,
+  );
+  protected readonly signLabel = computed(
+    () => SIGN_LABEL[this.settings.value()?.sign_format ?? 'openpgp'] ?? 'Assinar o commit',
+  );
 
   private readonly files = computed(() => this.store.status()?.working.files ?? []);
   protected readonly conflicted = computed(() => this.files().filter((f) => f.conflicted));
@@ -52,7 +91,11 @@ export class ChangesPanel {
       const msg = await this.store.run(() =>
         this.ipc.call('last_commit_message', { repo: repo.id }),
       );
-      if (msg !== undefined && !this.message().trim()) this.message.set(msg);
+      if (msg !== undefined && !this.summary().trim() && !this.body().trim()) {
+        const { summary, body } = splitMessage(msg);
+        this.summary.set(summary);
+        this.body.set(body);
+      }
     });
     // Arquivo selecionado sumiu da lista (commitado, descartado): limpa a seleção.
     effect(() => {
@@ -127,25 +170,38 @@ export class ChangesPanel {
       await this.store.run(() => this.ipc.call('ignore_pattern', { repo: this.repoId(), pattern }));
   }
 
+  protected setSign(on: boolean): void {
+    this.signChoice.set(on);
+  }
+
   protected canCommit(): boolean {
     return (
-      !!this.message().trim() && (this.staged().length > 0 || this.amend()) && !this.store.busy()
+      !!this.summary().trim() && (this.staged().length > 0 || this.amend()) && !this.store.busy()
     );
   }
 
-  protected async commit(): Promise<void> {
+  /** Faz o commit e, se pedido, o push da branch. */
+  protected async commit(push = false): Promise<void> {
     if (!this.canCommit()) return;
+    const choice = this.signChoice();
     const done = await this.store.run(async () => {
       await this.ipc.call('commit', {
         repo: this.repoId(),
-        message: this.message(),
+        message: joinMessage(this.summary(), this.body()),
         amend: this.amend(),
+        // Só passa a escolha quando difere da configuração do repositório.
+        sign: choice === undefined || choice === this.settings.value()?.sign ? null : choice,
       });
       return true;
     });
-    if (done) {
-      this.message.set('');
-      this.amend.set(false);
+    if (!done) return;
+    this.summary.set('');
+    this.body.set('');
+    this.amend.set(false);
+    if (push) {
+      await this.store.run(() =>
+        this.ipc.call('push', { repo: this.repoId(), forceWithLease: false }),
+      );
     }
   }
 

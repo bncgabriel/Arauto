@@ -116,6 +116,22 @@ header {
   gap: 8px;
   padding: 12px;
   border-top: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.counter {
+  margin-top: -4px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.counter.over {
+  color: var(--warning);
+}
+
+.grow {
+  flex: 1;
 }
 
 textarea {
@@ -127,14 +143,10 @@ textarea {
 .commit-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  margin-top: 4px;
 }
 
-.amend {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
+.commit-actions button {
+  height: 34px;
 }

@@ -108,15 +108,21 @@ export class DiffPanel {
       if (
         req.action === 'discard' &&
         !(await this.dialogs.confirm(
-          'Descartar trecho?',
-          'As linhas deste trecho voltam ao estado do stage. Isso não pode ser desfeito.',
+          req.lines ? 'Descartar linhas?' : 'Descartar trecho?',
+          (req.lines ? 'As linhas marcadas voltam' : 'As linhas deste trecho voltam') +
+            ' ao estado do stage. Isso não pode ser desfeito.',
           'Descartar',
           true,
         ))
       ) {
         return;
       }
-      await this.store.run(() => this.ipc.call('apply_hunk', { repo, path: sel.path, ...req }));
+      const { index, header, action, lines } = req;
+      await this.store.run(() =>
+        lines
+          ? this.ipc.call('apply_lines', { repo, path: sel.path, index, header, action, lines })
+          : this.ipc.call('apply_hunk', { repo, path: sel.path, index, header, action }),
+      );
     })();
   }
 }

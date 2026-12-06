@@ -118,3 +118,14 @@ td.no_newline {
   color: var(--text-muted);
   font-style: italic;
 }
+
+.pick {
+  width: 24px;
+  padding: 0 4px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.pick input {
+  margin: 0;
+}
