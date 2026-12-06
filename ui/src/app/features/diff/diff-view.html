@@ -12,16 +12,17 @@
   <section class="hunk">
     <header>
       <code class="hunk-header">{{ h.header }}</code>
+      @let n = pickedCount(i);
       @if (mode() === 'unstaged') {
         <button type="button" class="small" (click)="act(i, h.header, 'stage')">
-          Stage do trecho
+          {{ n ? 'Stage de ' + n + (n === 1 ? ' linha' : ' linhas') : 'Stage do trecho' }}
         </button>
         <button type="button" class="small ghost danger-text" (click)="act(i, h.header, 'discard')">
-          Descartar trecho
+          {{ n ? 'Descartar linhas' : 'Descartar trecho' }}
         </button>
       } @else if (mode() === 'staged') {
         <button type="button" class="small" (click)="act(i, h.header, 'unstage')">
-          Unstage do trecho
+          {{ n ? 'Unstage de ' + n + (n === 1 ? ' linha' : ' linhas') : 'Unstage do trecho' }}
         </button>
       }
     </header>
@@ -51,8 +52,23 @@
     } @else {
       <table>
         <tbody>
-          @for (l of h.lines; track $index) {
+          @for (l of h.lines; track $index; let j = $index) {
             <tr [class]="l.kind">
+              @if (selectable()) {
+                <td class="pick">
+                  @if (l.kind === 'add' || l.kind === 'del') {
+                    <input
+                      type="checkbox"
+                      [checked]="isPicked(i, j)"
+                      [attr.aria-label]="
+                        (l.kind === 'add' ? 'Linha adicionada ' : 'Linha removida ') +
+                        (l.new_no ?? l.old_no)
+                      "
+                      (change)="toggle(i, j)"
+                    />
+                  }
+                </td>
+              }
               <td class="no">{{ l.old_no ?? '' }}</td>
               <td class="no">{{ l.new_no ?? '' }}</td>
               <td class="sign">{{ sign(l.kind) }}</td>
@@ -63,4 +79,7 @@
       </table>
     }
   </section>
+}
+@if (selectable() && d.hunks.length) {
+  <p class="note">Marque linhas para fazer stage, unstage ou descartar só parte de um trecho.</p>
 }

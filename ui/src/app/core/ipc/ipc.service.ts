@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
+import type { CommitSettings } from './bindings/CommitSettings';
 import type { CommitStat } from './bindings/CommitStat';
 import type { DeviceCode } from './bindings/DeviceCode';
 import type { CommitDetails } from './bindings/CommitDetails';
@@ -64,6 +65,10 @@ interface Commands {
   commit_stats: { args: R & { ids: string[] }; result: CommitStat[] };
   commit_details: { args: R & { commit: string }; result: CommitDetails };
   last_commit_message: { args: R; result: string };
+  apply_lines: {
+    args: R & { path: string; index: number; header: string; lines: number[]; action: HunkAction };
+    result: void;
+  };
   apply_hunk: {
     args: R & { path: string; index: number; header: string; action: HunkAction };
     result: void;
@@ -72,7 +77,8 @@ interface Commands {
   unstage_paths: { args: R & { paths: string[] }; result: void };
   discard_paths: { args: R & { tracked: string[]; untracked: string[] }; result: void };
   ignore_pattern: { args: R & { pattern: string }; result: void };
-  commit: { args: R & { message: string; amend: boolean }; result: void };
+  commit: { args: R & { message: string; amend: boolean; sign: boolean | null }; result: void };
+  commit_settings: { args: R; result: CommitSettings };
   checkout: { args: R & { branch: string }; result: void };
   checkout_remote: { args: R & { branch: string }; result: void };
   checkout_detached: { args: R & { rev: string }; result: void };

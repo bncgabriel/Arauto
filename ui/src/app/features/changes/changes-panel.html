@@ -110,28 +110,64 @@
 </div>
 
 <div class="commit-box">
-  <textarea
-    rows="4"
-    aria-label="Mensagem do commit"
-    placeholder="Mensagem do commit (Ctrl+Enter para confirmar)"
-    [value]="message()"
-    (input)="message.set($any($event.target).value)"
-    (keydown)="commitKey($event)"
-  ></textarea>
+  <label class="field">
+    Resumo do commit
+    <input
+      type="text"
+      [value]="summary()"
+      (input)="summary.set($any($event.target).value)"
+      (keydown)="commitKey($event)"
+    />
+  </label>
+  <span class="counter" [class.over]="summary().length > limit"
+    >{{ summary().length }} de {{ limit }} caracteres</span
+  >
+  <label class="field">
+    Descrição (opcional)
+    <textarea
+      rows="3"
+      [value]="body()"
+      (input)="body.set($any($event.target).value)"
+      (keydown)="commitKey($event)"
+    ></textarea>
+  </label>
+  <label class="check"
+    ><input
+      type="checkbox"
+      [checked]="amend()"
+      (change)="amend.set($any($event.target).checked)"
+    />Alterar o último commit (amend)</label
+  >
+  <label class="check" [title]="settings.value()?.sign ? 'Ligado em commit.gpgsign' : ''"
+    ><input type="checkbox" [checked]="sign()" (change)="setSign($any($event.target).checked)" />{{
+      signLabel()
+    }}</label
+  >
   <div class="commit-actions">
-    <label class="amend"
-      ><input
-        type="checkbox"
-        [checked]="amend()"
-        (change)="amend.set($any($event.target).checked)"
-      />
-      Corrigir o último commit</label
-    >
-    <button type="button" class="primary" [disabled]="!canCommit()" (click)="commit()">
-      {{ amend() ? 'Corrigir commit' : 'Commit' }}
-      @if (staged().length && !amend()) {
-        ({{ staged().length }})
+    <button type="button" class="primary grow" [disabled]="!canCommit()" (click)="commit()">
+      @if (amend()) {
+        Alterar o último commit
+      } @else {
+        Commit{{ store.currentBranch() ? ' em ' + store.currentBranch() : '' }}
+        @if (staged().length) {
+          ({{ staged().length }})
+        }
       }
     </button>
+    <button
+      type="button"
+      [disabled]="!canCommit() || amend()"
+      [title]="
+        amend()
+          ? 'Depois de alterar um commit já enviado, o push precisa ser forçado: faça pelo botão Push.'
+          : ''
+      "
+      (click)="commit(true)"
+    >
+      Commit e push
+    </button>
   </div>
+  @if (settings.value()?.pre_commit_hook) {
+    <span class="hint">Hooks de pre-commit serão executados</span>
+  }
 </div>

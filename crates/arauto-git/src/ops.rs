@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use arauto_core::{AppError, ErrorCode, JobContext};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::refs::PendingOp;
@@ -75,7 +75,15 @@ pub async fn discard(
     Ok(())
 }
 
-pub async fn commit(git: &GitCli, repo: &Path, message: &str, amend: bool) -> Result<(), AppError> {
+/// `sign`: `Some(true)` assina (`-S`), `Some(false)` não assina mesmo com
+/// `commit.gpgsign`, `None` segue a configuração.
+pub async fn commit(
+    git: &GitCli,
+    repo: &Path,
+    message: &str,
+    amend: bool,
+    sign: Option<bool>,
+) -> Result<(), AppError> {
     if message.trim().is_empty() {
         return Err(AppError::new(
             ErrorCode::GitFailed,
@@ -85,6 +93,11 @@ pub async fn commit(git: &GitCli, repo: &Path, message: &str, amend: bool) -> Re
     let mut args = vec!["commit", "-F", "-"];
     if amend {
         args.push("--amend");
+    }
+    match sign {
+        Some(true) => args.push("-S"),
+        Some(false) => args.push("--no-gpg-sign"),
+        None => {}
     }
     git.run(
         repo,
@@ -96,6 +109,47 @@ pub async fn commit(git: &GitCli, repo: &Path, message: &str, amend: bool) -> Re
     )
     .await
     .map(drop)
+}
+
+/// Como o commit vai sair: assinado ou não (e com que tipo de chave) e se
+/// há hook de pre-commit para rodar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct CommitSettings {
+    /// `commit.gpgsign` ligado.
+    pub sign: bool,
+    /// `openpgp`, `ssh` ou `x509` (`gpg.format`).
+    pub sign_format: String,
+    /// Há chave configurada (`user.signingkey`); sem ela o `-S` do GPG usa o e-mail.
+    pub has_signing_key: bool,
+    pub pre_commit_hook: bool,
+}
+
+pub async fn commit_settings(git: &GitCli, repo: &Path) -> Result<CommitSettings, AppError> {
+    // `config --get` sai com erro quando a chave não existe.
+    let get = |key: &'static str| async move {
+        git.read(repo, &["config", "--get", key])
+            .await
+            .map(|o| o.stdout_str().trim().to_owned())
+            .ok()
+            .filter(|v| !v.is_empty())
+    };
+    let sign = get("commit.gpgsign")
+        .await
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1"));
+    let sign_format = get("gpg.format").await.unwrap_or_else(|| "openpgp".into());
+    let has_signing_key = get("user.signingkey").await.is_some();
+    let hook = git
+        .read(repo, &["rev-parse", "--git-path", "hooks/pre-commit"])
+        .await?
+        .stdout_str();
+    let hook = repo.join(hook.trim());
+    Ok(CommitSettings {
+        sign,
+        sign_format,
+        has_signing_key,
+        pre_commit_hook: hook.is_file(),
+    })
 }
 
 /// Mensagem do último commit, para preencher o amend.

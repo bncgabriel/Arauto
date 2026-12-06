@@ -51,12 +51,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         commit_stats,
         commit_details,
         apply_hunk,
+        apply_lines,
         stage_paths,
         unstage_paths,
         discard_paths,
         ignore_pattern,
         commit,
         last_commit_message,
+        commit_settings,
         checkout,
         checkout_remote,
         checkout_detached,
@@ -406,6 +408,12 @@ async fn last_commit_message(state: State<'_, AppState>, repo: u32) -> Result<St
     ops::last_message(&state.git()?, &root).await
 }
 
+#[tauri::command]
+async fn commit_settings(state: State<'_, AppState>, repo: u32) -> Result<ops::CommitSettings> {
+    let root = state.session(repo)?.path().to_owned();
+    ops::commit_settings(&state.git()?, &root).await
+}
+
 // --- Escritas ---
 
 /// Roda `f` pela fila (escrita, uma por vez no repositório). Ao terminar, com
@@ -457,6 +465,8 @@ async fn repo_refresh_inner(state: &AppState, repo: u32) -> Result<()> {
 /// Gera um comando de escrita simples: `nome(repo, args…) => ops::f(&git, &path, args…)`.
 macro_rules! write_cmd {
     ($name:ident, $label:expr, ($($arg:ident: $ty:ty),*), |$git:ident, $path:ident| $body:expr) => {
+        // Os argumentos vêm do IPC, um por campo do pedido.
+        #[allow(clippy::too_many_arguments)]
         #[tauri::command]
         async fn $name(app: AppHandle, state: State<'_, AppState>, repo: u32, $($arg: $ty),*) -> Result<()> {
             write(&app, &state, repo, $label, move |$git, $path, _ctx| async move { $body.await }).await
@@ -481,7 +491,13 @@ write_cmd!(unstage_paths, "Unstage", (paths: Vec<String>), |git, root| ops::unst
 write_cmd!(discard_paths, "Descartar mudanças", (tracked: Vec<String>, untracked: Vec<String>),
     |git, root| ops::discard(&git, &root, &tracked, &untracked));
 write_cmd!(ignore_pattern, "Ignorar", (pattern: String), |_git, root| ops::ignore(&root, &pattern));
-write_cmd!(commit, "Commit", (message: String, amend: bool), |git, root| ops::commit(&git, &root, &message, amend));
+write_cmd!(commit, "Commit", (message: String, amend: bool, sign: Option<bool>),
+    |git, root| ops::commit(&git, &root, &message, amend, sign));
+write_cmd!(apply_lines, "Aplicar linhas", (path: String, index: u32, header: String, lines: Vec<u32>, action: HunkAction),
+|git, root| async move {
+    let lines: Vec<usize> = lines.into_iter().map(|l| l as usize).collect();
+    diff::apply_lines(&git, &root, &path, index as usize, &header, &lines, action).await
+});
 write_cmd!(checkout, "Checkout", (branch: String), |git, root| ops::checkout(&git, &root, &branch));
 write_cmd!(checkout_remote, "Checkout", (branch: String), |git, root| ops::checkout_remote(&git, &root, &branch));
 write_cmd!(checkout_detached, "Checkout", (rev: String), |git, root| ops::checkout_detached(&git, &root, &rev));
