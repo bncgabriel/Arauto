@@ -1,0 +1,44 @@
+@if (loading()) {
+  <p class="note">Carregando…</p>
+} @else if (error()) {
+  <p class="note">
+    Não há conteúdo para mostrar: o arquivo não existe
+    {{ commit() ? 'neste commit' : 'no Git ainda' }}
+    ou é binário.
+  </p>
+} @else {
+  @if (truncated()) {
+    <p class="note">Arquivo grande: mostrando as primeiras 20 mil linhas.</p>
+  }
+  <table [class.plain]="!authors()">
+    <tbody>
+      @for (r of rows(); track r.number) {
+        <tr [class.odd]="authors() && r.odd" [class.first]="authors() && !!r.head">
+          @if (authors()) {
+            <td class="who">
+              @if (r.head; as h) {
+                <button
+                  type="button"
+                  class="commit"
+                  [class.pending]="h.uncommitted"
+                  [disabled]="h.uncommitted"
+                  [title]="h.summary"
+                  (click)="show(r)"
+                >
+                  <span class="age" [style.opacity]="0.25 + r.age * 0.75" aria-hidden="true"></span>
+                  @if (h.sha) {
+                    <span class="sha mono">{{ h.sha }}</span>
+                  }
+                  <span class="author">{{ h.author }}</span>
+                  <span class="when">{{ h.when }}</span>
+                </button>
+              }
+            </td>
+          }
+          <td class="num mono">{{ r.number }}</td>
+          <td class="text mono">{{ r.text }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+}

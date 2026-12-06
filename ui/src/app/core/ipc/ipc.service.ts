@@ -11,6 +11,8 @@ import type { DeviceCode } from './bindings/DeviceCode';
 import type { CommitDetails } from './bindings/CommitDetails';
 import type { ForgeAccount } from './bindings/ForgeAccount';
 import type { ForgeRepo } from './bindings/ForgeRepo';
+import type { Blame } from './bindings/Blame';
+import type { FileCommit } from './bindings/FileCommit';
 import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
 import type { Issue } from './bindings/Issue';
@@ -66,6 +68,9 @@ interface Commands {
   commit_diff: { args: R & { commit: string }; result: FileDiff[] };
   commit_stats: { args: R & { ids: string[] }; result: CommitStat[] };
   commit_details: { args: R & { commit: string }; result: CommitDetails };
+  file_history: { args: R & { path: string; limit: number }; result: FileCommit[] };
+  file_blame: { args: R & { path: string; commit?: string }; result: Blame };
+  commit_file_diff: { args: R & { commit: string; path: string }; result: FileDiff | null };
   last_commit_message: { args: R; result: string };
   apply_lines: {
     args: R & { path: string; index: number; header: string; lines: number[]; action: HunkAction };

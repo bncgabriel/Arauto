@@ -13,9 +13,13 @@ import { IpcService } from '../../core/ipc/ipc.service';
 import { CommitData, lineCounts } from '../../core/repo/commit-data';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
+import { BlameView } from './blame-view';
 import { DiffView, type HunkRequest } from './diff-view';
+import { FileHistory } from './file-history';
 
 const MODE_KEY = 'arauto.diffMode';
+
+export type DiffTab = 'diff' | 'file' | 'blame' | 'history';
 
 /**
  * Diff embaixo do grafo: do arquivo selecionado no commit ou nas alterações
@@ -23,7 +27,7 @@ const MODE_KEY = 'arauto.diffMode';
  */
 @Component({
   selector: 'app-diff-panel',
-  imports: [DiffView],
+  imports: [DiffView, BlameView, FileHistory],
   templateUrl: './diff-panel.html',
   styleUrl: './diff-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +39,25 @@ export class DiffPanel {
   protected readonly store = inject(RepoStore);
 
   protected readonly split = signal(localStorage.getItem(MODE_KEY) === 'split');
+
+  protected readonly tabs: { id: DiffTab; label: string }[] = [
+    { id: 'diff', label: 'Diff' },
+    { id: 'file', label: 'Arquivo' },
+    { id: 'blame', label: 'Blame' },
+    { id: 'history', label: 'Histórico' },
+  ];
+  protected readonly tab = signal<DiffTab>('diff');
+
+  /** Arquivo (e commit) das abas além do diff. */
+  protected readonly target = computed(() => {
+    const commit = this.store.selectedCommit();
+    if (commit) {
+      const path = this.store.selectedCommitFile();
+      return path ? { path, commit } : undefined;
+    }
+    const sel = this.store.selectedChange();
+    return sel ? { path: sel.path, commit: undefined } : undefined;
+  });
 
   /** Id do repositório, sem depender da troca do resumo a cada atualização do grafo. */
   private readonly openRepoId = computed(() => this.store.repo()?.id);
@@ -93,6 +116,14 @@ export class DiffPanel {
   protected setSplit(on: boolean): void {
     this.split.set(on);
     localStorage.setItem(MODE_KEY, on ? 'split' : 'unified');
+  }
+
+  /** Abre `sha` no grafo, com o diff de `path` nele. */
+  protected openCommit(sha: string, path: string): void {
+    this.store.selectedChange.set(undefined);
+    this.store.selectedCommitFile.set(path);
+    this.tab.set('diff');
+    void this.store.reveal(sha);
   }
 
   protected close(): void {
