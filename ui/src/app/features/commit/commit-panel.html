@@ -1,68 +1,103 @@
 @if (details.value(); as d) {
-  <section class="details">
-    <p class="message">{{ d.message }}</p>
-    <dl>
-      <dt>Autor</dt>
-      <dd>{{ d.author_name }} &lt;{{ d.author_email }}&gt; · {{ date(d.author_time) }}</dd>
-      @if (d.committer_email !== d.author_email || d.committer_time !== d.author_time) {
-        <dt>Commit</dt>
-        <dd>{{ d.committer_name }} · {{ date(d.committer_time) }}</dd>
-      }
-      <dt>SHA</dt>
-      <dd>
-        <code>{{ d.id }}</code>
-      </dd>
-      @if (d.parents.length) {
-        <dt>{{ d.parents.length > 1 ? 'Pais' : 'Pai' }}</dt>
-        <dd>
-          @for (p of d.parents; track p) {
-            <button type="button" class="link" (click)="store.reveal(p)">
-              {{ p.slice(0, 7) }}
-            </button>
-          }
-        </dd>
-      }
-    </dl>
-    <div class="actions">
-      <button type="button" class="small" (click)="createBranch()">Criar branch</button>
-      <button type="button" class="small" (click)="createTag()">Criar tag</button>
-      <button type="button" class="small" (click)="cherryPick()">Cherry-pick</button>
-      <button type="button" class="small" (click)="revert()">Reverter</button>
-      <button type="button" class="small" (click)="checkoutDetached()" title="git switch --detach">
-        Ir para este commit
-      </button>
-      <details class="reset">
-        <summary class="small">Reset…</summary>
-        <div class="reset-menu">
-          <button type="button" class="small" (click)="reset('soft')">Soft</button>
-          <button type="button" class="small" (click)="reset('mixed')">Mixed</button>
-          <button type="button" class="small danger-text" (click)="reset('hard')">Hard</button>
-        </div>
-      </details>
-    </div>
+  <section class="head">
+    <span class="section-label">Commit</span>
+    <h1>{{ message().title }}</h1>
+    @if (message().body) {
+      <p class="body">{{ message().body }}</p>
+    }
   </section>
+
+  <dl class="facts">
+    <dt>Autor</dt>
+    <dd [title]="d.author_email">{{ d.author_name }} · {{ date(d.author_time) }}</dd>
+    @if (d.committer_email !== d.author_email) {
+      <dt>Committer</dt>
+      <dd [title]="d.committer_email">{{ d.committer_name }}</dd>
+    }
+    <dt>Commit</dt>
+    <dd class="mono" [title]="d.id">{{ d.id.slice(0, 7) }}</dd>
+    @if (d.parents.length) {
+      <dt>{{ d.parents.length > 1 ? 'Pais' : 'Pai' }}</dt>
+      <dd class="parents">
+        @for (p of d.parents; track p) {
+          <button type="button" class="link mono" (click)="store.reveal(p)" [title]="p">
+            {{ p.slice(0, 7) }}
+          </button>
+        }
+      </dd>
+    }
+  </dl>
+
+  <div class="actions">
+    <button type="button" class="small" (click)="createBranch()">Criar branch</button>
+    <button type="button" class="small" (click)="createTag()">Criar tag</button>
+    <button type="button" class="small" (click)="cherryPick()">Cherry-pick</button>
+    <button type="button" class="small" (click)="revert()">Reverter</button>
+    <button type="button" class="small" (click)="checkoutDetached()" title="git switch --detach">
+      Ir para este commit
+    </button>
+    <details class="reset">
+      <summary>Reset…</summary>
+      <div class="reset-menu">
+        <button type="button" class="small ghost" (click)="reset('soft')">Soft</button>
+        <button type="button" class="small ghost" (click)="reset('mixed')">Mixed</button>
+        <button type="button" class="small ghost danger-text" (click)="reset('hard')">Hard</button>
+      </div>
+    </details>
+  </div>
+
+  @if (store.forge(); as f) {
+    <div class="forge-card">
+      <div class="forge-head">
+        <strong>{{ f.owner }}/{{ f.name }}</strong>
+        <span class="muted">GitHub.com</span>
+      </div>
+      <button type="button" class="small" (click)="openWeb()">Abrir commit no GitHub</button>
+    </div>
+  }
 } @else if (details.isLoading()) {
   <p class="hint">Carregando…</p>
+} @else if (details.error()) {
+  <p class="hint">Não foi possível carregar o commit.</p>
 }
 
 @if (files.value(); as list) {
   <section class="files">
-    <h3>{{ list.length }} {{ list.length === 1 ? 'arquivo' : 'arquivos' }}</h3>
-    @for (f of list; track f.path) {
+    <div class="files-head">
+      <span class="section-label"
+        >{{ list.length }} {{ list.length === 1 ? 'arquivo' : 'arquivos' }}</span
+      >
+      <span class="totals">
+        <span class="added-text">+{{ data.totals().additions }}</span>
+        <span class="deleted-text">−{{ data.totals().deletions }}</span>
+      </span>
+    </div>
+    @for (f of list; track f.diff.path) {
+      @let k = kindOf(f.diff);
       <button
         type="button"
         class="file"
-        [class.selected]="f.path === selectedFile()"
-        (click)="selectedFile.set(f.path)"
+        [class.selected]="f.diff.path === store.selectedCommitFile()"
+        (click)="store.selectedCommitFile.set(f.diff.path)"
+        [title]="
+          (f.diff.old_path && f.diff.old_path !== f.diff.path ? f.diff.old_path + ' → ' : '') +
+          f.diff.path
+        "
       >
-        {{ f.old_path && f.old_path !== f.path ? f.old_path + ' → ' : '' }}{{ f.path }}
+        <span class="kind" [class]="k">{{ kindLetter(k) }}</span>
+        <span class="path mono">
+          <span class="name">{{ fileName(f.diff.path) }}</span>
+          @if (dirName(f.diff.path); as dir) {
+            <span class="dir">{{ dir }}</span>
+          }
+        </span>
+        @if (f.additions) {
+          <span class="added-text">+{{ f.additions }}</span>
+        }
+        @if (f.deletions) {
+          <span class="deleted-text">−{{ f.deletions }}</span>
+        }
       </button>
     }
-  </section>
-}
-
-@if (fileDiff(); as fd) {
-  <section class="diff">
-    <app-diff-view [diff]="fd" mode="readonly" />
   </section>
 }

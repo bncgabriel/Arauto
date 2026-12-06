@@ -1,16 +1,25 @@
 <div class="lists">
+  <div class="title">
+    <span class="section-label">Alterações locais</span>
+    @if (store.currentBranch(); as b) {
+      <span class="muted">em {{ b }}</span>
+    }
+  </div>
+
   @if (conflicted().length) {
     <section>
       <header>
-        <h3>Em conflito ({{ conflicted().length }})</h3>
+        <span class="section-label conflict">Em conflito · {{ conflicted().length }}</span>
       </header>
-      <p class="hint">Resolva no editor, depois marque como resolvido.</p>
+      <p class="hint">Resolva no editor e marque como resolvido.</p>
       @for (f of conflicted(); track f.path) {
         <div class="file" [class.selected]="isSelected(f, false)">
-          <button type="button" class="name" (click)="select(f, false)">
-            <span class="kind conflict">!</span>{{ f.path }}
+          <button type="button" class="name" (click)="select(f, false)" [title]="f.path">
+            <span class="kind conflict">!</span><span class="path mono">{{ f.path }}</span>
           </button>
-          <button type="button" class="small" (click)="stage([f.path])">Marcar resolvido</button>
+          <span class="row-actions visible">
+            <button type="button" class="small" (click)="stage([f.path])">Resolvido</button>
+          </span>
         </div>
       }
     </section>
@@ -18,26 +27,45 @@
 
   <section>
     <header>
-      <h3>Alterações ({{ unstaged().length }})</h3>
+      <span class="section-label">Fora do stage · {{ unstaged().length }}</span>
       @if (unstaged().length) {
-        <button type="button" class="small" (click)="stage(paths(unstaged()))">
-          Stage de tudo
-        </button>
-        <button type="button" class="small danger-text" (click)="discard(unstaged())">
-          Descartar tudo
-        </button>
+        <span class="header-actions">
+          <button type="button" class="small ghost" (click)="stage(paths(unstaged()))">
+            Stage de tudo
+          </button>
+          <button type="button" class="small ghost danger-text" (click)="discard(unstaged())">
+            Descartar
+          </button>
+        </span>
       }
     </header>
     @for (f of unstaged(); track f.path) {
       <div class="file" [class.selected]="isSelected(f, false)">
         <button type="button" class="name" (click)="select(f, false)" [title]="f.path">
-          <span class="kind" [class]="f.unstaged">{{ kind(f.unstaged) }}</span>{{ f.path }}
+          <span class="kind" [class]="f.unstaged">{{ kind(f.unstaged) }}</span>
+          <span class="path mono">{{ f.path }}</span>
         </button>
         <span class="row-actions">
-          <button type="button" class="small" (click)="stage([f.path])" title="Stage">+</button>
-          <button type="button" class="small" (click)="ignore(f)" title="Ignorar">Ignorar</button>
-          <button type="button" class="small danger-text" (click)="discard([f])" title="Descartar">
-            Descartar
+          <button type="button" class="small ghost" (click)="ignore(f)" title="Ignorar">
+            Ignorar
+          </button>
+          <button
+            type="button"
+            class="small ghost danger-text"
+            (click)="discard([f])"
+            aria-label="Descartar"
+            title="Descartar"
+          >
+            ↺
+          </button>
+          <button
+            type="button"
+            class="small stage"
+            (click)="stage([f.path])"
+            aria-label="Stage"
+            title="Stage"
+          >
+            +
           </button>
         </span>
       </div>
@@ -48,20 +76,31 @@
 
   <section>
     <header>
-      <h3>No stage ({{ staged().length }})</h3>
+      <span class="section-label">No stage · {{ staged().length }}</span>
       @if (staged().length) {
-        <button type="button" class="small" (click)="unstage(paths(staged()))">
-          Unstage de tudo
-        </button>
+        <span class="header-actions">
+          <button type="button" class="small ghost" (click)="unstage(paths(staged()))">
+            Unstage de tudo
+          </button>
+        </span>
       }
     </header>
     @for (f of staged(); track f.path) {
       <div class="file" [class.selected]="isSelected(f, true)">
         <button type="button" class="name" (click)="select(f, true)" [title]="f.path">
-          <span class="kind" [class]="f.staged">{{ kind(f.staged) }}</span>{{ f.path }}
+          <span class="kind" [class]="f.staged">{{ kind(f.staged) }}</span>
+          <span class="path mono">{{ f.path }}</span>
         </button>
         <span class="row-actions">
-          <button type="button" class="small" (click)="unstage([f.path])" title="Unstage">−</button>
+          <button
+            type="button"
+            class="small stage"
+            (click)="unstage([f.path])"
+            aria-label="Unstage"
+            title="Unstage"
+          >
+            −
+          </button>
         </span>
       </div>
     } @empty {
@@ -72,7 +111,7 @@
 
 <div class="commit-box">
   <textarea
-    rows="3"
+    rows="4"
     aria-label="Mensagem do commit"
     placeholder="Mensagem do commit (Ctrl+Enter para confirmar)"
     [value]="message()"
@@ -80,36 +119,19 @@
     (keydown)="commitKey($event)"
   ></textarea>
   <div class="commit-actions">
-    <label
+    <label class="amend"
       ><input
         type="checkbox"
         [checked]="amend()"
         (change)="amend.set($any($event.target).checked)"
       />
-      Amend</label
+      Corrigir o último commit</label
     >
     <button type="button" class="primary" [disabled]="!canCommit()" (click)="commit()">
-      {{ amend() ? 'Corrigir último commit' : 'Commit' }}
-      @if (store.currentBranch(); as b) {
-        em {{ b }}
+      {{ amend() ? 'Corrigir commit' : 'Commit' }}
+      @if (staged().length && !amend()) {
+        ({{ staged().length }})
       }
     </button>
   </div>
 </div>
-
-@if (store.selectedChange(); as sel) {
-  <div class="diff">
-    <h3 class="diff-title">
-      {{ sel.path }} <span class="hint">{{ sel.staged ? 'no stage' : 'fora do stage' }}</span>
-    </h3>
-    @if (shownDiff(); as d) {
-      <app-diff-view
-        [diff]="d"
-        [mode]="sel.untracked ? 'readonly' : sel.staged ? 'staged' : 'unstaged'"
-        (hunk)="onHunk($event)"
-      />
-    } @else if (diff.error()) {
-      <p class="hint">Não foi possível carregar o diff.</p>
-    }
-  </div>
-}

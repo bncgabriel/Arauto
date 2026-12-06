@@ -17,6 +17,14 @@ export interface SelectedChange {
   untracked: boolean;
 }
 
+/** Aba de repositório aberta nesta sessão. */
+export interface RepoTab {
+  path: string;
+  name: string;
+  /** Provedor detectado pelos remotos (ex.: GitHub), se já conhecido. */
+  provider?: string;
+}
+
 /**
  * Estado do repositório aberto: resumo do grafo, status, seleção e ações.
  * Toda ação passa por {@link run}, que guarda o erro para a barra de status.
@@ -29,6 +37,10 @@ export class RepoStore {
   readonly status = signal<RepoStatus | undefined>(undefined);
   readonly selectedCommit = signal<string | undefined>(undefined);
   readonly selectedChange = signal<SelectedChange | undefined>(undefined);
+  /** Arquivo do commit selecionado cujo diff aparece embaixo do grafo. */
+  readonly selectedCommitFile = signal<string | undefined>(undefined);
+  /** Abas desta sessão; só uma fica aberta no núcleo por vez. */
+  readonly tabs = signal<RepoTab[]>([]);
   /** Linha do grafo para onde rolar (busca, clique numa branch). */
   readonly jumpTo = signal<{ index: number } | undefined>(undefined);
   /** Incrementado quando o grafo precisa ser recarregado sem trocar de repositório. */
@@ -103,6 +115,20 @@ export class RepoStore {
     this.account.set(undefined);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
+    this.selectedCommitFile.set(undefined);
+  }
+
+  /** Fecha a aba; se era a aberta, abre a vizinha ou volta à tela inicial. */
+  async closeTab(path: string): Promise<void> {
+    const list = this.tabs();
+    const i = list.findIndex((t) => t.path === path);
+    if (i < 0) return;
+    const rest = list.filter((t) => t.path !== path);
+    this.tabs.set(rest);
+    if (this.repo()?.path !== path) return;
+    const next = rest[Math.min(i, rest.length - 1)];
+    if (next) await this.open(next.path);
+    else this.close();
   }
 
   async reloadStatus(): Promise<void> {
@@ -169,8 +195,14 @@ export class RepoStore {
     this.repo.set(opened);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
+    this.selectedCommitFile.set(undefined);
     this.remember(opened.path);
+    if (!this.tabs().some((t) => t.path === opened.path)) {
+      this.tabs.update((t) => [...t, { path: opened.path, name: opened.name }]);
+    }
     await Promise.all([this.reloadStatus(), this.loadForge(opened.id)]);
+    const provider = this.forge() ? 'GitHub' : undefined;
+    this.tabs.update((t) => t.map((x) => (x.path === opened.path ? { ...x, provider } : x)));
   }
 
   /** Detecta o GitHub pelos remotos e lê a conta guardada (sem rede). */

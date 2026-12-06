@@ -9,6 +9,7 @@ import {
   effect,
   inject,
   input,
+  resource,
   signal,
   viewChild,
 } from '@angular/core';
@@ -19,7 +20,7 @@ import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
-import { drawGraph, GRAPH_METRICS } from './graph-painter';
+import { drawGraph, GRAPH_METRICS, type WipMarker } from './graph-painter';
 
 /** Linhas pedidas ao núcleo por vez. */
 const PAGE = 200;
@@ -71,16 +72,44 @@ export class GraphView {
   private resetScroll = false;
 
   protected readonly graphWidth = computed(() =>
-    Math.min(GRAPH_METRICS.maxColumnWidth, GRAPH_METRICS.laneX(this.repo().max_width) + 8),
+    Math.max(
+      GRAPH_METRICS.minColumnWidth,
+      Math.min(GRAPH_METRICS.maxColumnWidth, GRAPH_METRICS.laneX(this.repo().max_width) + 4),
+    ),
   );
-  protected readonly totalHeight = computed(() => this.repo().total_commits * this.rowHeight);
+  /** Alterações locais: a linha WIP ocupa o topo e o grafo desce uma linha. */
+  protected readonly changes = computed(() => this.store.status()?.working.files ?? []);
+  protected readonly offset = computed(() => (this.changes().length ? 1 : 0));
+  protected readonly stagedCount = computed(() => this.changes().filter((f) => f.staged).length);
+  protected readonly totalHeight = computed(
+    () => (this.repo().total_commits + this.offset()) * this.rowHeight,
+  );
 
   /** Primeira e última linha (exclusiva) a desenhar. */
   private readonly range = computed(() => {
     const total = this.repo().total_commits;
-    const first = Math.max(0, Math.floor(this.scrollTop() / this.rowHeight) - OVERSCAN);
+    const firstVisible = Math.floor(this.scrollTop() / this.rowHeight) - this.offset();
+    const first = Math.max(0, firstVisible - OVERSCAN);
     const visible = Math.ceil(this.viewportHeight() / this.rowHeight) + 2 * OVERSCAN;
     return { first, last: Math.min(total, first + visible) };
+  });
+
+  /** Posição do HEAD no grafo, para ligar a linha WIP a ele. */
+  private readonly headIndex = resource({
+    params: () => {
+      this.store.graphVersion();
+      const repo = this.repo();
+      return repo.head && this.offset() ? { repo: repo.id, id: repo.head } : undefined;
+    },
+    loader: ({ params }) => this.ipc.call('graph_index_of', params),
+  });
+
+  private readonly wip = computed<WipMarker | undefined>(() => {
+    if (!this.offset()) return undefined;
+    const index = this.headIndex.value() ?? undefined;
+    const row =
+      index === undefined ? undefined : this.pages().get(Math.floor(index / PAGE))?.[index % PAGE];
+    return { lane: row?.lane ?? 0, color: row?.color ?? 0, headIndex: index };
   });
 
   /** Linhas visíveis já carregadas, com o índice absoluto. */
@@ -123,7 +152,10 @@ export class GraphView {
       const target = this.store.jumpTo();
       if (!target) return;
       const el = this.scroller().nativeElement;
-      el.scrollTop = Math.max(0, target.index * this.rowHeight - el.clientHeight / 3);
+      el.scrollTop = Math.max(
+        0,
+        (target.index + this.offset()) * this.rowHeight - el.clientHeight / 3,
+      );
       this.scrollTop.set(el.scrollTop);
     });
 
@@ -154,9 +186,12 @@ export class GraphView {
         width,
         height,
         scrollTop: this.scrollTop(),
+        offset: this.offset(),
         head: this.repo().head,
         selected: this.store.selectedCommit(),
+        wip: this.wip(),
         palette: lanePalette(canvas),
+        background: surfaceColor(canvas),
       });
     });
 
@@ -180,6 +215,11 @@ export class GraphView {
     this.store.selectedCommit.set(id);
   }
 
+  /** Linha WIP: mostra as alterações locais no painel direito. */
+  protected selectWip(): void {
+    this.store.selectedCommit.set(undefined);
+  }
+
   /** Cor da lane do commit, como variável CSS. */
   protected laneColor(row: GraphRow): string {
     return `var(--lane-${row.color % 8})`;
@@ -191,6 +231,13 @@ export class GraphView {
     const rank = (r: string) =>
       r === current ? 0 : this.drag.isLocal(r) ? 1 : this.drag.isBranch(r) ? 2 : 3;
     return row.refs.filter((r) => r !== 'HEAD').sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** Estilo da etiqueta: branch atual, local, remota ou tag. */
+  protected refKind(ref: string): 'current' | 'local' | 'remote' | 'tag' {
+    if (ref === this.store.currentBranch()) return 'current';
+    if (this.drag.isLocal(ref)) return 'local';
+    return this.drag.isBranch(ref) ? 'remote' : 'tag';
   }
 
   protected switchTo(event: Event, ref: string): void {
@@ -243,6 +290,13 @@ export class GraphView {
       this.loading.delete(page);
     }
   }
+}
+
+let cachedSurface: string | undefined;
+
+function surfaceColor(el: Element): string {
+  cachedSurface ??= getComputedStyle(el).getPropertyValue('--surface').trim() || '#0e1218';
+  return cachedSurface;
 }
 
 let cachedPalette: string[] | undefined;

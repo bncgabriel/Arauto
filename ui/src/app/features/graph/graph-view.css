@@ -1,9 +1,8 @@
 :host {
   display: flex;
   flex-direction: column;
-  height: 100%;
   min-height: 0;
-  font-size: 13px;
+  container-type: inline-size;
 }
 
 .photos-ask {
@@ -11,28 +10,95 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  margin: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
   background: var(--surface-raised);
+  font-size: 12.5px;
 }
 
-.photos-ask span {
+.photos-ask > span {
   flex: 1;
-  color: var(--text-muted);
 }
 
 .photos-ask strong {
   margin-right: 6px;
-  color: var(--text);
+}
+
+/* Colunas: a do grafo tem a largura das lanes; as fixas seguem o modelo. */
+.columns,
+.row {
+  display: flex;
+  align-items: center;
+  padding-right: 16px;
+}
+
+.col-graph {
+  flex: none;
+  width: var(--graph-width);
+  box-sizing: border-box;
+}
+
+.col-desc {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.col-author {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 150px;
+  min-width: 0;
+  padding-left: 12px;
+  box-sizing: border-box;
+}
+
+.col-date {
+  flex: none;
+  width: 96px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.col-sha {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  width: 92px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.columns {
+  flex: none;
+  height: 32px;
+  /* Mesmo recuo da barra de rolagem da lista. */
+  padding-right: 26px;
+  border-bottom: 1px solid var(--border);
+}
+
+.columns .col-graph {
+  padding-left: 16px;
+}
+
+.columns .col-desc,
+.columns .col-date,
+.columns .col-sha {
+  color: var(--text-faint);
 }
 
 .scroller {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   overflow-x: hidden;
+  overflow-y: scroll;
 }
 
 .spacer {
@@ -52,18 +118,14 @@
 .row {
   position: absolute;
   left: 0;
-  right: 8px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border-radius: 8px;
-  color: var(--text);
-  white-space: nowrap;
+  right: 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--row-border);
   cursor: default;
 }
 
 .row:hover {
-  background: var(--surface-raised);
+  background: var(--surface-hover);
 }
 
 .row.selected {
@@ -75,38 +137,9 @@
   outline-offset: -2px;
 }
 
-.avatar {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--surface-raised);
-}
-
-.initials {
-  display: grid;
-  place-items: center;
-  background: var(--lane);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 14px;
+.wip-text {
+  color: var(--warning);
+  font-style: italic;
 }
 
 .summary {
@@ -115,46 +148,50 @@
 }
 
 .row.head .summary {
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.meta {
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
+.summary.merge {
+  color: var(--text-dim);
 }
 
-/* Branch ou tag como pílula na cor da lane. */
+/* Etiquetas: a branch usa a cor da lane do commit. */
 .ref {
   flex: none;
-  max-width: 180px;
+  max-width: 220px;
   overflow: hidden;
-  padding: 1px 8px;
-  border: 1px solid color-mix(in srgb, var(--lane) 55%, transparent);
+  padding: 2px 8px;
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--lane) 18%, transparent);
-  color: var(--text);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 16px;
   text-overflow: ellipsis;
 }
 
 .ref.current {
-  border-color: var(--lane);
-  background: color-mix(in srgb, var(--lane) 35%, transparent);
-  font-weight: 600;
+  background: var(--selection-pill);
+  color: var(--accent-soft);
+}
+
+.ref.local {
+  background: color-mix(in srgb, var(--lane) 20%, var(--surface));
+  color: color-mix(in srgb, var(--lane) 70%, white);
+}
+
+.ref.remote {
+  border-color: color-mix(in srgb, var(--lane) 45%, var(--surface));
+  color: color-mix(in srgb, var(--lane) 70%, white);
 }
 
 .ref.tag {
-  border-style: dashed;
+  border-radius: 4px;
+  background: #232a35;
+  color: var(--text-soft);
 }
 
-.ref-icon {
-  margin-right: 2px;
-  opacity: 0.8;
-}
-
-.ref.draggable {
+.ref.local,
+.ref.remote,
+.ref.current {
   cursor: grab;
 }
 
@@ -163,34 +200,83 @@
   outline-offset: 1px;
 }
 
-.sha {
-  display: flex;
+.head-tag {
   flex: none;
-  align-items: center;
-  gap: 4px;
-  padding-right: 8px;
+  padding: 0 5px;
+  border: 1px solid #3a5d99;
+  border-radius: 4px;
+  color: var(--accent-soft);
+  font-size: 11px;
+  line-height: 16px;
 }
 
-.sha code {
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--surface-raised);
-  color: var(--text-muted);
-  font-family: ui-monospace, monospace;
+.avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--violet-bg);
+  color: var(--violet);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.author-name {
+  overflow: hidden;
+  color: var(--text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-sha code {
   font-size: 12px;
 }
 
+.row.head .col-sha,
+.row.head .col-date {
+  color: var(--text-dim);
+}
+
+.faint {
+  color: var(--text-faint);
+}
+
 .copy {
-  padding: 2px 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: 0;
-  background: none;
-  color: var(--text-muted);
-  font-size: 14px;
-  opacity: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+  visibility: hidden;
 }
 
 .row:hover .copy,
-.row.selected .copy,
 .copy:focus-visible {
-  opacity: 1;
+  visibility: visible;
+}
+
+/* Área central estreita: some primeiro a data, depois o nome do autor. */
+@container (max-width: 760px) {
+  .col-date {
+    display: none;
+  }
+}
+
+@container (max-width: 600px) {
+  .col-author {
+    width: 40px;
+  }
+
+  .author-name,
+  .columns .col-author {
+    visibility: hidden;
+  }
 }

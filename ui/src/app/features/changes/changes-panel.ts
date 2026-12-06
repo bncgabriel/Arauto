@@ -4,18 +4,14 @@ import {
   computed,
   effect,
   inject,
-  linkedSignal,
-  resource,
   signal,
 } from '@angular/core';
 
-import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import type { ChangeKind } from '../../core/ipc/bindings/ChangeKind';
 import type { FileChange } from '../../core/ipc/bindings/FileChange';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
-import { DiffView, type HunkRequest } from '../diff/diff-view';
 
 const KIND_LABEL: Record<ChangeKind, string> = {
   added: 'A',
@@ -29,7 +25,6 @@ const KIND_LABEL: Record<ChangeKind, string> = {
 
 @Component({
   selector: 'app-changes-panel',
-  imports: [DiffView],
   templateUrl: './changes-panel.html',
   styleUrl: './changes-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,31 +43,6 @@ export class ChangesPanel {
     this.files().filter((f) => !f.conflicted && f.unstaged),
   );
   protected readonly staged = computed(() => this.files().filter((f) => !f.conflicted && f.staged));
-
-  /** Id do repositório, sem depender da troca do resumo a cada atualização do grafo. */
-  private readonly openRepoId = computed(() => this.store.repo()?.id);
-
-  protected readonly diff = resource({
-    params: () => {
-      const repo = this.openRepoId();
-      const sel = this.store.selectedChange();
-      // Recarrega quando o status muda (o diff pode ter mudado junto); o
-      // status só é trocado quando muda de fato.
-      this.store.status();
-      return repo !== undefined && sel ? { repo, ...sel } : undefined;
-    },
-    loader: ({ params }) => this.ipc.call('file_diff', params),
-  });
-  /** Diff exibido: enquanto recarrega o mesmo arquivo, mantém o anterior em vez de sumir. */
-  protected readonly shownDiff = linkedSignal<FileDiff | undefined, FileDiff | undefined>({
-    source: () => (this.diff.hasValue() ? this.diff.value() : undefined),
-    computation: (value, previous) => {
-      if (value) return value;
-      const sel = this.store.selectedChange();
-      const prev = previous?.value;
-      return this.diff.isLoading() && prev && sel?.path === prev.path ? prev : undefined;
-    },
-  });
 
   constructor() {
     // Ao ligar o amend, traz a mensagem do último commit.
@@ -155,27 +125,6 @@ export class ChangesPanel {
     );
     if (pattern)
       await this.store.run(() => this.ipc.call('ignore_pattern', { repo: this.repoId(), pattern }));
-  }
-
-  protected onHunk(req: HunkRequest): void {
-    const sel = this.store.selectedChange();
-    if (!sel) return;
-    void (async () => {
-      if (
-        req.action === 'discard' &&
-        !(await this.dialogs.confirm(
-          'Descartar trecho?',
-          'As linhas deste trecho voltam ao estado do stage. Isso não pode ser desfeito.',
-          'Descartar',
-          true,
-        ))
-      ) {
-        return;
-      }
-      await this.store.run(() =>
-        this.ipc.call('apply_hunk', { repo: this.repoId(), path: sel.path, ...req }),
-      );
-    })();
   }
 
   protected canCommit(): boolean {

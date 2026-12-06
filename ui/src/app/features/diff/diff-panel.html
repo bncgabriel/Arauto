@@ -1,0 +1,61 @@
+<div class="bar">
+  <div class="tabs" role="tablist" aria-label="Visualização do arquivo">
+    <button type="button" role="tab" aria-selected="true" class="tab active">Diff</button>
+    <button type="button" role="tab" aria-selected="false" class="tab" disabled title="Em breve">
+      Arquivo
+    </button>
+    <button type="button" role="tab" aria-selected="false" class="tab" disabled title="Em breve">
+      Blame
+    </button>
+    <button type="button" role="tab" aria-selected="false" class="tab" disabled title="Em breve">
+      Histórico
+    </button>
+  </div>
+  <span class="spacer"></span>
+  <div class="segmented" role="group" aria-label="Modo do diff">
+    <button
+      type="button"
+      [class.on]="!split()"
+      [attr.aria-pressed]="!split()"
+      (click)="setSplit(false)"
+    >
+      Unificado
+    </button>
+    <button
+      type="button"
+      [class.on]="split()"
+      [attr.aria-pressed]="split()"
+      (click)="setSplit(true)"
+    >
+      Dividido
+    </button>
+  </div>
+  <button type="button" class="close small ghost" aria-label="Fechar diff" (click)="close()">
+    ×
+  </button>
+</div>
+
+@if (view(); as v) {
+  <div class="file">
+    <span class="path mono" [title]="v.diff.path">
+      @if (v.diff.old_path && v.diff.old_path !== v.diff.path) {
+        <span class="muted">{{ v.diff.old_path }} → </span>
+      }
+      {{ v.diff.path }}
+    </span>
+    @if (counts(); as c) {
+      <span class="added-text">+{{ c.additions }}</span>
+      <span class="deleted-text">−{{ c.deletions }}</span>
+    }
+    @if (v.note) {
+      <span class="note">{{ v.note }}</span>
+    }
+  </div>
+  <div class="body">
+    <app-diff-view [diff]="v.diff" [mode]="v.mode" [split]="split()" (hunk)="onHunk($event)" />
+  </div>
+} @else if (failed()) {
+  <p class="hint">Não foi possível carregar o diff.</p>
+} @else {
+  <p class="hint">Carregando…</p>
+}
