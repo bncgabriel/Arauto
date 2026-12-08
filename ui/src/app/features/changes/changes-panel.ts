@@ -12,6 +12,7 @@ import type { ChangeKind } from '../../core/ipc/bindings/ChangeKind';
 import type { FileChange } from '../../core/ipc/bindings/FileChange';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { RepoStore } from '../../core/repo/repo.store';
+import { identityOf, signOf } from '../../core/settings/profiles';
 import { SettingsStore } from '../../core/settings/settings.store';
 import { DialogService } from '../../core/ui/dialog.service';
 
@@ -72,11 +73,15 @@ export class ChangesPanel {
   });
   /** Marcado pela pessoa; sem escolha, segue `commit.gpgsign`. */
   private readonly signChoice = signal<boolean | undefined>(undefined);
+  /** Perfil das configurações que vale para este repositório. */
+  protected readonly profile = computed(() => this.appSettings.profileFor(this.store.repo()?.path));
   protected readonly sign = computed(
-    () => this.signChoice() ?? this.settings.value()?.sign ?? false,
+    () => this.signChoice() ?? signOf(this.profile()) ?? this.settings.value()?.sign ?? false,
   );
   protected readonly signLabel = computed(
-    () => SIGN_LABEL[this.settings.value()?.sign_format ?? 'openpgp'] ?? 'Assinar o commit',
+    () =>
+      SIGN_LABEL[this.profile()?.signFormat || (this.settings.value()?.sign_format ?? 'openpgp')] ??
+      'Assinar o commit',
   );
 
   private readonly files = computed(() => this.store.status()?.working.files ?? []);
@@ -186,15 +191,16 @@ export class ChangesPanel {
   /** Faz o commit e, se pedido, o push da branch. */
   protected async commit(push = false): Promise<void> {
     if (!this.canCommit()) return;
-    const choice = this.signChoice();
+    const sign = this.sign();
     const done = await this.store.run(async () => {
       await this.ipc.call('commit', {
         repo: this.repoId(),
         message: joinMessage(this.summary(), this.body()),
         amend: this.amend(),
         // Só passa a escolha quando difere da configuração do repositório.
-        sign: choice === undefined || choice === this.settings.value()?.sign ? null : choice,
+        sign: sign === (this.settings.value()?.sign ?? false) ? null : sign,
         verify: this.appSettings.value().runHooks,
+        identity: identityOf(this.profile()),
       });
       return true;
     });

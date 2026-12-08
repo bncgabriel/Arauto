@@ -720,8 +720,9 @@ write_cmd!(unstage_paths, "Unstage", (paths: Vec<String>), |git, root| ops::unst
 write_cmd!(discard_paths, "Descartar mudanças", (tracked: Vec<String>, untracked: Vec<String>),
     |git, root| ops::discard(&git, &root, &tracked, &untracked));
 write_cmd!(ignore_pattern, "Ignorar", (pattern: String), |_git, root| ops::ignore(&root, &pattern));
-write_cmd!(commit, "Commit", (message: String, amend: bool, sign: Option<bool>, verify: Option<bool>),
-    |git, root| ops::commit(&git, &root, &message, amend, sign, verify.unwrap_or(true)));
+write_cmd!(commit, "Commit",
+    (message: String, amend: bool, sign: Option<bool>, verify: Option<bool>, identity: Option<ops::CommitIdentity>),
+    |git, root| ops::commit(&git, &root, &message, amend, sign, verify.unwrap_or(true), identity.as_ref()));
 write_cmd!(rebase_interactive, "Rebase interativo", (onto: String, steps: Vec<ops::RebaseStep>),
     |git, root| ops::rebase_interactive(&git, &root, &onto, &steps));
 write_cmd!(resolve_conflict, "Resolver conflito", (path: String, content: String),

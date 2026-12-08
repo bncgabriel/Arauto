@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
+import type { CommitIdentity } from './bindings/CommitIdentity';
 import type { CommitSettings } from './bindings/CommitSettings';
 import type { ConfigEntry } from './bindings/ConfigEntry';
 import type { GitSetup } from './bindings/GitSetup';
@@ -114,7 +115,13 @@ interface Commands {
   discard_paths: { args: R & { tracked: string[]; untracked: string[] }; result: void };
   ignore_pattern: { args: R & { pattern: string }; result: void };
   commit: {
-    args: R & { message: string; amend: boolean; sign: boolean | null; verify?: boolean };
+    args: R & {
+      message: string;
+      amend: boolean;
+      sign: boolean | null;
+      verify?: boolean;
+      identity?: CommitIdentity;
+    };
     result: void;
   };
   commit_settings: { args: R; result: CommitSettings };

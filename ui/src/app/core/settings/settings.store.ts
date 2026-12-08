@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
 
 import { setDateStyle } from '../ui/format';
+import { type Profile, profileFor } from './profiles';
 
 const KEY = 'arauto.settings';
 
@@ -63,6 +64,7 @@ export interface Settings {
   noProxy: string;
   /** Tempo limite das requisições, em segundos. */
   timeoutSecs: number;
+  profiles: Profile[];
   patterns: BranchPattern[];
   /** Tipo usado quando nenhum é escolhido. */
   defaultType: string;
@@ -91,6 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   proxyUrl: '',
   noProxy: 'localhost,127.0.0.1',
   timeoutSecs: 30,
+  profiles: [],
   patterns: [
     { type: 'feature', pattern: 'feature/{PROJETO}-{ISSUE}' },
     { type: 'fix', pattern: 'fix/{PROJETO}-{ISSUE}' },
@@ -196,6 +199,11 @@ export class SettingsStore {
     this.value.update((s) => ({ ...s, ...change }));
   }
 
+  /** Perfil em uso no repositório da pasta dada. */
+  profileFor(repoPath: string | undefined): Profile | undefined {
+    return repoPath ? profileFor(this.value().profiles, repoPath) : undefined;
+  }
+
   projectKey(repoName: string): string {
     return this.value().projectKeys[repoName] || suggestedKey(repoName);
   }
@@ -214,6 +222,7 @@ function load(): Settings {
   s.fetchMinutes = clamp(Math.round(Number(s.fetchMinutes) || 5), 1, 120);
   s.timeoutSecs = clamp(Math.round(Number(s.timeoutSecs) || 30), 5, 300);
   if (!['system', 'manual', 'off'].includes(s.proxyMode)) s.proxyMode = 'system';
+  if (!Array.isArray(s.profiles)) s.profiles = [];
   s.codeSize = clamp(Math.round(Number(s.codeSize) || 13), 10, 18);
   if (!/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULT_SETTINGS.accent;
   // Pasta escolhida antes no diálogo de clone, quando ainda não era configuração.
