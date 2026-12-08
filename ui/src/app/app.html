@@ -479,6 +479,9 @@
         @case ('new-pull') {
           <app-new-pull class="page-span" />
         }
+        @case ('pipelines') {
+          <app-pipelines-page class="page-span" (connect)="connectGitHub()" />
+        }
         @case ('work') {
           <app-my-work class="page-span" />
         }

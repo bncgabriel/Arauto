@@ -22,7 +22,15 @@ export interface RecentRepo {
 }
 
 export type RepoView =
-  'history' | 'issues' | 'new-issue' | 'pulls' | 'new-pull' | 'work' | 'conflicts' | 'rebase';
+  | 'history'
+  | 'issues'
+  | 'new-issue'
+  | 'pulls'
+  | 'new-pull'
+  | 'pipelines'
+  | 'work'
+  | 'conflicts'
+  | 'rebase';
 
 /** Arquivo selecionado no painel de alterações. */
 export interface SelectedChange {

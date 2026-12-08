@@ -31,6 +31,17 @@
       <button
         type="button"
         class="wip"
+        [class.active]="store.view() === 'pipelines'"
+        (click)="store.view.set('pipelines')"
+      >
+        <span>Pipelines</span>
+        @if (ci.runningCount(); as n) {
+          <span class="running-count">{{ n }} rodando</span>
+        }
+      </button>
+      <button
+        type="button"
+        class="wip"
         [class.active]="store.view() === 'issues' || store.view() === 'new-issue'"
         (click)="store.view.set('issues')"
       >

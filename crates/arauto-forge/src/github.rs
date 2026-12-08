@@ -15,10 +15,10 @@ use crate::types::{
 
 /// Cliente autenticado com um token. O token nunca aparece em logs nem em erros.
 pub struct GitHub {
-    http: reqwest::Client,
-    api: String,
+    pub(crate) http: reqwest::Client,
+    pub(crate) api: String,
     host: String,
-    token: String,
+    pub(crate) token: String,
 }
 
 impl std::fmt::Debug for GitHub {
@@ -552,7 +552,7 @@ impl GitHub {
         })
     }
 
-    fn repo_path(owner: &str, repo: &str) -> Result<String, AppError> {
+    pub(crate) fn repo_path(owner: &str, repo: &str) -> Result<String, AppError> {
         Ok(format!("/repos/{}/{}", segment(owner)?, segment(repo)?))
     }
 
@@ -841,7 +841,7 @@ impl GitHub {
         }
     }
 
-    async fn request<T: DeserializeOwned>(
+    pub(crate) async fn request<T: DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
@@ -849,7 +849,7 @@ impl GitHub {
         self.send::<T, ()>(method, path, None).await
     }
 
-    async fn send<T: DeserializeOwned, B: Serialize + ?Sized>(
+    pub(crate) async fn send<T: DeserializeOwned, B: Serialize + ?Sized>(
         &self,
         method: Method,
         path: &str,
@@ -918,7 +918,7 @@ fn ref_segment(s: &str) -> Result<&str, AppError> {
     }
 }
 
-fn network(e: reqwest::Error) -> AppError {
+pub(crate) fn network(e: reqwest::Error) -> AppError {
     // Sem a URL: ela não tem segredo, mas a mensagem fica mais limpa.
     AppError::new(
         ErrorCode::Network,
@@ -927,7 +927,7 @@ fn network(e: reqwest::Error) -> AppError {
     .with_action("Verifique a conexão e o proxy e tente de novo")
 }
 
-fn api_error(status: StatusCode, rate_limited: bool, message: &str) -> AppError {
+pub(crate) fn api_error(status: StatusCode, rate_limited: bool, message: &str) -> AppError {
     match status {
         StatusCode::UNAUTHORIZED => AppError::new(ErrorCode::Auth, "O GitHub recusou o token")
             .with_action(

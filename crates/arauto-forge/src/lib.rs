@@ -2,6 +2,7 @@
 //! painel de pull requests no GitHub: token pessoal, listar, ver, comentar,
 //! revisar e fazer merge.
 
+mod actions;
 mod device;
 mod github;
 mod remote;

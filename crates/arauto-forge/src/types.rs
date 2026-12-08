@@ -311,3 +311,86 @@ pub struct MyWork {
     /// Issues abertas atribuídas à pessoa.
     pub assigned: Vec<WorkItem>,
 }
+
+/// Execução de um workflow (GitHub Actions).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PipelineRun {
+    #[ts(type = "number")]
+    pub id: u64,
+    /// Número da execução dentro do workflow (`#413`).
+    pub number: u32,
+    /// Nome do workflow (ex.: `CI`).
+    pub workflow: String,
+    /// Título mostrado pelo provedor (em geral, a mensagem do commit).
+    pub title: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub sha: String,
+    /// push, pull_request, workflow_dispatch…
+    pub event: String,
+    /// queued, in_progress, completed, waiting…
+    pub status: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<String>,
+    pub actor: String,
+    /// Pull request ligado à execução, se houver.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull: Option<u32>,
+    pub created_at: String,
+    pub updated_at: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    pub url: String,
+}
+
+/// Passo de um job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PipelineStep {
+    pub number: u32,
+    pub name: String,
+    pub status: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<String>,
+}
+
+/// Job de uma execução.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PipelineJob {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub name: String,
+    pub status: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
+    pub url: String,
+    pub steps: Vec<PipelineStep>,
+}
+
+/// Fim do log de um job. `available` é falso enquanto o provedor ainda não o
+/// publicou (o GitHub só entrega o log quando o job termina).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct JobLog {
+    pub available: bool,
+    /// Número da primeira linha de `lines` no log inteiro.
+    pub first_line: u32,
+    pub lines: Vec<String>,
+}
