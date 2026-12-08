@@ -12,6 +12,7 @@ import type { ChangeKind } from '../../core/ipc/bindings/ChangeKind';
 import type { FileChange } from '../../core/ipc/bindings/FileChange';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { RepoStore } from '../../core/repo/repo.store';
+import { SettingsStore } from '../../core/settings/settings.store';
 import { DialogService } from '../../core/ui/dialog.service';
 
 /** Tamanho recomendado do resumo do commit. */
@@ -56,6 +57,8 @@ export class ChangesPanel {
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
+  private readonly appSettings = inject(SettingsStore);
+  protected readonly runHooks = computed(() => this.appSettings.value().runHooks);
 
   protected readonly summary = signal('');
   protected readonly body = signal('');
@@ -191,6 +194,7 @@ export class ChangesPanel {
         amend: this.amend(),
         // Só passa a escolha quando difere da configuração do repositório.
         sign: choice === undefined || choice === this.settings.value()?.sign ? null : choice,
+        verify: this.appSettings.value().runHooks,
       });
       return true;
     });

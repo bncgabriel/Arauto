@@ -6,7 +6,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let git = GitCli::discover().await.unwrap();
     let p = dir.path().join("repo");
-    init(&git, &p).await.unwrap();
+    init(&git, &p, None).await.unwrap();
     for (k, v) in [
         ("user.name", "Ana"),
         ("user.email", "a@e"),
@@ -23,7 +23,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
 async fn commit_file(git: &GitCli, p: &Path, file: &str, content: &str, msg: &str) {
     std::fs::write(p.join(file), content).unwrap();
     stage(git, p, &[file.to_owned()]).await.unwrap();
-    commit(git, p, msg, false, None).await.unwrap();
+    commit(git, p, msg, false, None, true).await.unwrap();
 }
 
 async fn out(git: &GitCli, p: &Path, args: &[&str]) -> String {

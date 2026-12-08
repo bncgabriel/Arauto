@@ -16,7 +16,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let git = GitCli::discover().await.unwrap();
     let p = dir.path().join("repo");
-    init(&git, &p).await.unwrap();
+    init(&git, &p, None).await.unwrap();
     for (k, v) in [
         ("user.name", "Ana"),
         ("user.email", "a@e"),
@@ -34,7 +34,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
 async fn commit_file(git: &GitCli, p: &Path, file: &str, content: &str, msg: &str) {
     std::fs::write(p.join(file), content).unwrap();
     stage(git, p, &[file.to_owned()]).await.unwrap();
-    commit(git, p, msg, false, None).await.unwrap();
+    commit(git, p, msg, false, None, true).await.unwrap();
 }
 
 async fn head_subject(git: &GitCli, p: &Path) -> String {
@@ -71,13 +71,20 @@ async fn commit_amend_branch_and_checkout() {
     let (_d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "1\n", "primeiro").await;
     assert!(
-        commit(&git, &p, "   ", false, None).await.is_err(),
+        commit(&git, &p, "   ", false, None, true).await.is_err(),
         "mensagem vazia"
     );
 
-    commit(&git, &p, "primeiro (corrigido)\n\ncorpo", true, Some(false))
-        .await
-        .unwrap();
+    commit(
+        &git,
+        &p,
+        "primeiro (corrigido)\n\ncorpo",
+        true,
+        Some(false),
+        true,
+    )
+    .await
+    .unwrap();
     assert_eq!(head_subject(&git, &p).await, "primeiro (corrigido)");
     assert_eq!(
         last_message(&git, &p).await.unwrap(),
@@ -684,4 +691,41 @@ async fn interactive_rebase_reorders_drops_rewords_and_fixes_up() {
     let git_dir = git_dir(&git, &p).await.unwrap();
     assert!(!git_dir.join("arauto-rebase").exists());
     assert!(!git_dir.join("rebase-merge").exists());
+}
+
+#[tokio::test]
+async fn init_with_chosen_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = GitCli::discover().await.unwrap();
+    let p = dir.path().join("novo");
+    init(&git, &p, Some("trunk")).await.unwrap();
+    let head = git.read(&p, &["symbolic-ref", "HEAD"]).await.unwrap();
+    assert_eq!(head.stdout_str().trim(), "refs/heads/trunk");
+    assert!(
+        init(&git, &dir.path().join("x"), Some("a..b"))
+            .await
+            .is_err()
+    );
+    assert!(init(&git, &dir.path().join("y"), Some("-b")).await.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn commit_can_skip_hooks() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, git, p) = setup().await;
+    let hook = p.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(p.join("a.txt"), "1").unwrap();
+    stage(&git, &p, &["a.txt".to_owned()]).await.unwrap();
+    assert!(
+        commit(&git, &p, "barrado", false, None, true)
+            .await
+            .is_err()
+    );
+    commit(&git, &p, "sem hooks", false, None, false)
+        .await
+        .unwrap();
+    assert_eq!(head_subject(&git, &p).await, "sem hooks");
 }

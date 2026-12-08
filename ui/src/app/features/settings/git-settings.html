@@ -1,0 +1,201 @@
+<header>
+  <h1>Git e assinatura</h1>
+  <span class="muted"
+    >O Arauto usa o git instalado no sistema. Autor, assinatura e comportamento valem para o
+    repositório aberto e ficam na config dele; a config global não é alterada.</span
+  >
+</header>
+
+<section>
+  <h2>Executáveis</h2>
+  <div class="table">
+    <div class="tr opt">
+      <span class="grow">Git</span>
+      @if (setup.value(); as s) {
+        <span class="mono muted">{{ shortPath(s.git_path) }} · {{ s.git_version }}</span>
+        <span class="ok" aria-label="encontrado">✓</span>
+      } @else if (setup.error()) {
+        <span class="danger-text">não encontrado</span>
+      }
+    </div>
+    <div class="tr opt">
+      <span class="grow"
+        >Git LFS <span class="hint">Arquivos grandes; usado no clone e no checkout.</span></span
+      >
+      @if (setup.value(); as s) {
+        @if (s.lfs_version) {
+          <span class="mono muted">{{ s.lfs_version }}</span>
+          <span class="ok" aria-label="encontrado">✓</span>
+        } @else {
+          <span class="muted">não instalado</span>
+        }
+      }
+    </div>
+  </div>
+</section>
+
+@if (store.repo(); as repo) {
+  @if (error()) {
+    <p class="danger-text" role="alert">{{ error() }}</p>
+  }
+  <section>
+    <h2>Autor dos commits em {{ repo.name }}</h2>
+    <div class="table">
+      @for (
+        f of [
+          ['user.name', 'Nome'],
+          ['user.email', 'E-mail'],
+        ];
+        track f[0]
+      ) {
+        <div class="tr opt">
+          <label class="grow" [for]="f[0]"
+            >{{ f[1] }}
+            @if (inherited(f[0])) {
+              <span class="hint">Vem da config global. Digite para usar outro só aqui.</span>
+            }
+          </label>
+          <input
+            class="text-input field"
+            type="text"
+            [id]="f[0]"
+            [value]="local(f[0]) ?? ''"
+            [placeholder]="value(f[0])"
+            (change)="set(f[0], text($event))"
+          />
+        </div>
+      }
+    </div>
+  </section>
+
+  <section>
+    <h2>Assinatura</h2>
+    <div class="table">
+      <label class="tr opt">
+        <span class="grow">Assinar todos os commits</span>
+        <input
+          type="checkbox"
+          role="switch"
+          [checked]="signing()"
+          (change)="set('commit.gpgsign', checked($event) ? 'true' : 'false')"
+        />
+      </label>
+      <div class="tr opt">
+        <label class="grow" for="gpg-format">Tipo de chave</label>
+        <select id="gpg-format" class="text-input" (change)="set('gpg.format', text($event))">
+          <option value="ssh" [selected]="format() === 'ssh'">SSH</option>
+          <option value="openpgp" [selected]="format() === 'openpgp'">GPG (OpenPGP)</option>
+          <option value="x509" [selected]="format() === 'x509'">X.509 (S/MIME)</option>
+        </select>
+      </div>
+      <div class="tr opt">
+        <label class="grow" for="signing-key"
+          >Chave
+          <span class="hint">{{
+            format() === 'ssh'
+              ? 'Chave pública em ~/.ssh; o conteúdo dela não é lido pelo Arauto.'
+              : 'ID da chave; vazio usa a do e-mail do autor.'
+          }}</span></label
+        >
+        @if (format() === 'ssh' && sshKeys.value()?.length && !customKey()) {
+          <select
+            id="signing-key"
+            class="text-input field"
+            (change)="set('user.signingkey', text($event))"
+          >
+            <option value="" [selected]="!value('user.signingkey')">Nenhuma</option>
+            @for (k of sshKeys.value(); track k) {
+              <option [value]="k" [selected]="value('user.signingkey') === k">
+                {{ shortPath(k) }}
+              </option>
+            }
+          </select>
+        } @else {
+          <input
+            id="signing-key"
+            class="text-input field mono"
+            type="text"
+            [value]="value('user.signingkey')"
+            (change)="set('user.signingkey', text($event))"
+          />
+        }
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Comportamento</h2>
+    <div class="table">
+      <div class="tr opt">
+        <label class="grow" for="pull-mode">Pull</label>
+        <select id="pull-mode" class="text-input" (change)="set('pull.rebase', text($event))">
+          <option value="false" [selected]="value('pull.rebase') !== 'true'">
+            Merge (padrão do git)
+          </option>
+          <option value="true" [selected]="value('pull.rebase') === 'true'">
+            Rebase (pull --rebase)
+          </option>
+        </select>
+      </div>
+      <div class="tr opt">
+        <label class="grow" for="autocrlf"
+          >Fim de linha
+          <span class="hint">core.autocrlf: converte CRLF do Windows ao gravar.</span></label
+        >
+        <select id="autocrlf" class="text-input" (change)="set('core.autocrlf', text($event))">
+          <option
+            value="false"
+            [selected]="!value('core.autocrlf') || value('core.autocrlf') === 'false'"
+          >
+            Não converter
+          </option>
+          <option value="input" [selected]="value('core.autocrlf') === 'input'">
+            Só ao gravar (input)
+          </option>
+          <option value="true" [selected]="value('core.autocrlf') === 'true'">Sempre (true)</option>
+        </select>
+      </div>
+    </div>
+  </section>
+} @else {
+  <p class="muted">Abra um repositório para mudar o autor, a assinatura e o pull dele.</p>
+}
+
+<section>
+  <h2>Em todos os repositórios</h2>
+  <div class="table">
+    <div class="tr opt">
+      <span class="grow"
+        >Push forçado <span class="hint">Nunca sobrescreve trabalho de outra pessoa.</span></span
+      >
+      <span class="muted">Sempre com --force-with-lease</span>
+    </div>
+    <label class="tr opt">
+      <span class="grow"
+        >Executar hooks do repositório
+        <span class="hint"
+          >pre-commit e commit-msg; desligado, o commit usa --no-verify.</span
+        ></span
+      >
+      <input
+        type="checkbox"
+        role="switch"
+        [checked]="settings.value().runHooks"
+        (change)="settings.update({ runHooks: checked($event) })"
+      />
+    </label>
+    <div class="tr opt">
+      <label class="grow" for="default-branch"
+        >Branch padrão de novos repositórios
+        <span class="hint">Vazio usa o init.defaultBranch do git.</span></label
+      >
+      <input
+        id="default-branch"
+        class="text-input field mono"
+        type="text"
+        [value]="settings.value().defaultBranch"
+        (change)="settings.update({ defaultBranch: text($event).trim() })"
+      />
+    </div>
+  </div>
+</section>

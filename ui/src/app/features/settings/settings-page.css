@@ -404,3 +404,23 @@ input[role='switch']:disabled {
   background: var(--diff-del);
   color: var(--diff-del-text);
 }
+
+.field {
+  width: 280px;
+  height: 30px;
+}
+
+.ok {
+  color: var(--success);
+}
+
+.danger-text {
+  margin: 0;
+  color: var(--danger);
+}
+
+.sub {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}

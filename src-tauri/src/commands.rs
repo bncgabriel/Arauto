@@ -14,6 +14,7 @@ use arauto_forge::{
     PrCommit, PrReview, PullRequest, ReviewEvent, login_http_client, parse_remote,
 };
 use arauto_git::GitCli;
+use arauto_git::config;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
 use arauto_git::history::{self, Blame, FileCommit};
 use arauto_git::ops::{self, ResetMode, StashAction};
@@ -68,6 +69,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         commit,
         last_commit_message,
         commit_settings,
+        git_setup,
+        repo_config,
+        repo_config_set,
+        ssh_public_keys,
         conflict_file,
         rebase_plan,
         rebase_interactive,
@@ -240,9 +245,10 @@ async fn repo_init(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
+    branch: Option<String>,
 ) -> Result<RepoSummary> {
     let target = user_path(&path);
-    ops::init(&state.git()?, &target).await?;
+    ops::init(&state.git()?, &target, branch.as_deref()).await?;
     let session = load_session(target, None).await?;
     register(&app, &state, session).await
 }
@@ -474,6 +480,33 @@ async fn last_commit_message(state: State<'_, AppState>, repo: u32) -> Result<St
 }
 
 #[tauri::command]
+async fn git_setup(state: State<'_, AppState>) -> Result<config::GitSetup> {
+    Ok(config::setup(&state.git()?).await)
+}
+
+#[tauri::command]
+async fn repo_config(state: State<'_, AppState>, repo: u32) -> Result<Vec<config::ConfigEntry>> {
+    let root = state.session(repo)?.path().to_owned();
+    Ok(config::repo_config(&state.git()?, &root).await)
+}
+
+#[tauri::command]
+async fn repo_config_set(
+    state: State<'_, AppState>,
+    repo: u32,
+    key: String,
+    value: Option<String>,
+) -> Result<()> {
+    let root = state.session(repo)?.path().to_owned();
+    config::set_repo_config(&state.git()?, &root, &key, value.as_deref()).await
+}
+
+#[tauri::command]
+fn ssh_public_keys() -> Vec<String> {
+    config::ssh_public_keys(&user_path("~"))
+}
+
+#[tauri::command]
 async fn commit_settings(state: State<'_, AppState>, repo: u32) -> Result<ops::CommitSettings> {
     let root = state.session(repo)?.path().to_owned();
     ops::commit_settings(&state.git()?, &root).await
@@ -683,8 +716,8 @@ write_cmd!(unstage_paths, "Unstage", (paths: Vec<String>), |git, root| ops::unst
 write_cmd!(discard_paths, "Descartar mudanças", (tracked: Vec<String>, untracked: Vec<String>),
     |git, root| ops::discard(&git, &root, &tracked, &untracked));
 write_cmd!(ignore_pattern, "Ignorar", (pattern: String), |_git, root| ops::ignore(&root, &pattern));
-write_cmd!(commit, "Commit", (message: String, amend: bool, sign: Option<bool>),
-    |git, root| ops::commit(&git, &root, &message, amend, sign));
+write_cmd!(commit, "Commit", (message: String, amend: bool, sign: Option<bool>, verify: Option<bool>),
+    |git, root| ops::commit(&git, &root, &message, amend, sign, verify.unwrap_or(true)));
 write_cmd!(rebase_interactive, "Rebase interativo", (onto: String, steps: Vec<ops::RebaseStep>),
     |git, root| ops::rebase_interactive(&git, &root, &onto, &steps));
 write_cmd!(resolve_conflict, "Resolver conflito", (path: String, content: String),

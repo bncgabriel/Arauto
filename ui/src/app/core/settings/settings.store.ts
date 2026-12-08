@@ -52,6 +52,10 @@ export interface Settings {
   /** Tamanho da fonte do código, em px. */
   codeSize: number;
   dateStyle: DateStyle;
+  /** Rodar os hooks do repositório (pre-commit, commit-msg) no commit. */
+  runHooks: boolean;
+  /** Branch inicial de repositórios novos ('' = a do git). */
+  defaultBranch: string;
   patterns: BranchPattern[];
   /** Tipo usado quando nenhum é escolhido. */
   defaultType: string;
@@ -74,6 +78,8 @@ export const DEFAULT_SETTINGS: Settings = {
   codeFont: 'jetbrains',
   codeSize: 13,
   dateStyle: 'relative',
+  runHooks: true,
+  defaultBranch: 'main',
   patterns: [
     { type: 'feature', pattern: 'feature/{PROJETO}-{ISSUE}' },
     { type: 'fix', pattern: 'fix/{PROJETO}-{ISSUE}' },
