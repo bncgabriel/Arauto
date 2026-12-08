@@ -164,12 +164,7 @@ impl DeviceFlow {
 
 /// Cliente HTTP para o login.
 pub fn http_client() -> Result<reqwest::Client, AppError> {
-    reqwest::Client::builder()
-        .user_agent(concat!("Arauto/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| AppError::new(ErrorCode::Network, format!("Cliente HTTP: {e}")))
+    crate::net::http_client()
 }
 
 fn network(e: reqwest::Error) -> AppError {

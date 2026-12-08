@@ -8,6 +8,8 @@ import type { AppInfo } from './bindings/AppInfo';
 import type { CommitSettings } from './bindings/CommitSettings';
 import type { ConfigEntry } from './bindings/ConfigEntry';
 import type { GitSetup } from './bindings/GitSetup';
+import type { NetInfo } from './bindings/NetInfo';
+import type { NetProbe } from './bindings/NetProbe';
 import type { CommitStat } from './bindings/CommitStat';
 import type { DeviceCode } from './bindings/DeviceCode';
 import type { CommitDetails } from './bindings/CommitDetails';
@@ -65,6 +67,13 @@ interface Commands {
   repo_config: { args: R; result: ConfigEntry[] };
   repo_config_set: { args: R & { key: string; value: string | null }; result: void };
   ssh_public_keys: { args: None; result: string[] };
+  network_configure: {
+    args: { mode: string; url: string; noProxy: string; timeoutSecs: number };
+    result: NetInfo;
+  };
+  cert_add: { args: { path: string }; result: NetInfo };
+  cert_remove: { args: { name: string }; result: NetInfo };
+  network_test: { args: { hosts: string[] }; result: NetProbe[] };
   undo_state: { args: R; result: UndoState };
   undo: { args: R; result: UndoState };
   redo: { args: R; result: UndoState };

@@ -21,6 +21,7 @@ export type Theme = 'dark' | 'light' | 'system';
 export type Density = 'comfortable' | 'compact';
 export type DateStyle = 'relative' | 'absolute';
 export type CodeFont = 'jetbrains' | 'system';
+export type ProxyMode = 'system' | 'manual' | 'off';
 
 /** Cores de destaque oferecidas (a primeira é a padrão). */
 export const ACCENTS: [string, string][] = [
@@ -56,6 +57,12 @@ export interface Settings {
   runHooks: boolean;
   /** Branch inicial de repositórios novos ('' = a do git). */
   defaultBranch: string;
+  proxyMode: ProxyMode;
+  proxyUrl: string;
+  /** Hosts que não passam pelo proxy manual, separados por vírgula. */
+  noProxy: string;
+  /** Tempo limite das requisições, em segundos. */
+  timeoutSecs: number;
   patterns: BranchPattern[];
   /** Tipo usado quando nenhum é escolhido. */
   defaultType: string;
@@ -80,6 +87,10 @@ export const DEFAULT_SETTINGS: Settings = {
   dateStyle: 'relative',
   runHooks: true,
   defaultBranch: 'main',
+  proxyMode: 'system',
+  proxyUrl: '',
+  noProxy: 'localhost,127.0.0.1',
+  timeoutSecs: 30,
   patterns: [
     { type: 'feature', pattern: 'feature/{PROJETO}-{ISSUE}' },
     { type: 'fix', pattern: 'fix/{PROJETO}-{ISSUE}' },
@@ -201,6 +212,8 @@ export class SettingsStore {
 function load(): Settings {
   const s = loadRaw();
   s.fetchMinutes = clamp(Math.round(Number(s.fetchMinutes) || 5), 1, 120);
+  s.timeoutSecs = clamp(Math.round(Number(s.timeoutSecs) || 30), 5, 300);
+  if (!['system', 'manual', 'off'].includes(s.proxyMode)) s.proxyMode = 'system';
   s.codeSize = clamp(Math.round(Number(s.codeSize) || 13), 10, 18);
   if (!/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULT_SETTINGS.accent;
   // Pasta escolhida antes no diálogo de clone, quando ainda não era configuração.

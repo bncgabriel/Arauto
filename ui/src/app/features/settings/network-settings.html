@@ -1,0 +1,141 @@
+<header>
+  <h1>Rede e certificados</h1>
+  <span class="muted">Proxy e certificados valem para o Arauto e para o git que ele executa.</span>
+</header>
+
+@let s = settings.value();
+@let info = net.info();
+@if (net.error()) {
+  <p class="danger-text" role="alert">{{ net.error() }}</p>
+}
+
+<section>
+  <h2>Proxy</h2>
+  <div class="table" role="radiogroup" aria-label="Proxy">
+    @for (m of modes; track m[0]) {
+      <label class="tr opt">
+        <input
+          type="radio"
+          name="proxy-mode"
+          [checked]="s.proxyMode === m[0]"
+          (change)="settings.update({ proxyMode: m[0] })"
+        />
+        <span class="grow"
+          >{{ m[1] }}
+          @if (m[0] === 'system') {
+            <span class="hint mono">{{
+              info?.system_proxy ? 'Detectado: ' + info?.system_proxy : 'Nenhum proxy no ambiente'
+            }}</span>
+          }
+          @if (m[0] === 'off') {
+            <span class="hint">Conexão direta, mesmo que o ambiente tenha proxy.</span>
+          }
+        </span>
+      </label>
+      @if (m[0] === 'manual' && s.proxyMode === 'manual') {
+        <div class="tr opt">
+          <label class="grow" for="proxy-url">Endereço</label>
+          <input
+            id="proxy-url"
+            class="text-input field mono"
+            type="text"
+            placeholder="http://proxy.empresa.dev:3128"
+            [value]="s.proxyUrl"
+            (change)="settings.update({ proxyUrl: text($event).trim() })"
+          />
+        </div>
+        <div class="tr opt">
+          <label class="grow" for="no-proxy"
+            >Ignorar proxy para <span class="hint">Hosts separados por vírgula.</span></label
+          >
+          <input
+            id="no-proxy"
+            class="text-input field mono"
+            type="text"
+            [value]="s.noProxy"
+            (change)="settings.update({ noProxy: text($event).trim() })"
+          />
+        </div>
+      }
+    }
+  </div>
+  <div class="table">
+    <div class="tr opt">
+      <label class="grow" for="timeout">Tempo limite das requisições</label>
+      <select
+        id="timeout"
+        class="text-input"
+        (change)="settings.update({ timeoutSecs: +text($event) })"
+      >
+        @for (t of timeouts; track t) {
+          <option [value]="t" [selected]="t === s.timeoutSecs">{{ t }} s</option>
+        }
+      </select>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Certificados</h2>
+  <div class="table">
+    <div class="tr opt">
+      <span class="grow">Certificados do sistema</span>
+      <span class="muted">{{
+        info?.system_certs ? info?.system_certs + ' confiáveis' : 'do sistema operacional'
+      }}</span>
+    </div>
+    @for (c of info?.custom ?? []; track c.name) {
+      <div class="tr opt">
+        <span class="grow mono"
+          >{{ c.name }}
+          <span class="hint"
+            >Adicionado por você · {{ c.count }}
+            {{ c.count === 1 ? 'certificado' : 'certificados' }}</span
+          ></span
+        >
+        <button type="button" class="small" (click)="net.removeCert(c.name)">Remover</button>
+      </div>
+    }
+    <div class="tr opt">
+      <button type="button" class="small" (click)="addCert()">
+        + Adicionar certificado (.pem ou .crt)
+      </button>
+    </div>
+  </div>
+  @if (info?.custom?.length && !info?.git_uses_custom) {
+    <p class="muted">
+      A lista de certificados do sistema não foi encontrada: os adicionados valem para o Arauto, mas
+      não para o git.
+    </p>
+  }
+</section>
+
+<section>
+  <div class="head-row">
+    <h2>Testar conexão</h2>
+    <button type="button" class="small" [disabled]="testing()" (click)="test()">
+      {{ probes().length ? 'Testar de novo' : 'Testar' }}
+    </button>
+  </div>
+  <div class="table" aria-live="polite">
+    @for (h of hosts(); track h) {
+      @let p = probes().find((x) => x.host === h);
+      <div class="tr opt">
+        @if (testing()) {
+          <span class="muted" aria-hidden="true">…</span>
+        } @else if (p) {
+          <span [class.ok]="p.ok" [class.danger-text]="!p.ok">{{ p.ok ? '✓' : '✕' }}</span>
+        }
+        <span class="grow mono"
+          >{{ h }}
+          @if (p?.error) {
+            <span class="hint">{{ p?.error }}</span>
+          }
+        </span>
+        @if (p?.ok) {
+          <span class="muted">{{ p?.ms }} ms</span>
+        }
+      </div>
+    }
+  </div>
+</section>

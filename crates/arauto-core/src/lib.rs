@@ -3,6 +3,7 @@
 
 pub mod error;
 pub mod jobs;
+pub mod net;
 
 pub use error::{AppError, ErrorCode};
 pub use jobs::{JobContext, JobEvent, JobId, JobKind, JobQueue};
