@@ -17,6 +17,7 @@ import { AccountsStore } from './core/forge/accounts.store';
 import { AvatarCache, initials } from './core/graph/avatars';
 import { JobsStore } from './core/jobs/jobs.store';
 import { RepoStore } from './core/repo/repo.store';
+import { undoLabel } from './core/repo/undo-label';
 import { DialogHost } from './core/ui/dialog-host/dialog-host';
 import { SettingsStore } from './core/settings/settings.store';
 import { DialogService } from './core/ui/dialog.service';
@@ -96,6 +97,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
 })
 export class App {
   protected readonly githubKind = githubKind;
+  protected readonly undoLabel = undoLabel;
   private readonly ipc = inject(IpcService);
   private readonly jobs = inject(JobsStore);
   private readonly dialogs = inject(DialogService);
@@ -154,6 +156,8 @@ export class App {
   protected readonly menus = computed<{ label: string; items: MenuItem[] }[]>(() => {
     const repo = !!this.store.repo();
     const forge = !!this.store.forge();
+    const undo = this.store.undoState();
+    const busy = this.store.busy();
     return [
       {
         label: 'Arquivo',
@@ -173,8 +177,18 @@ export class App {
       {
         label: 'Editar',
         items: [
-          { label: 'Desfazer', shortcut: 'Ctrl+Z', disabled: true, run: () => undefined },
-          { label: 'Refazer', shortcut: 'Ctrl+Shift+Z', disabled: true, run: () => undefined },
+          {
+            label: undoLabel('Desfazer', undo.undo),
+            shortcut: 'Ctrl+Z',
+            disabled: !undo.undo || busy,
+            run: () => this.store.undo(),
+          },
+          {
+            label: undoLabel('Refazer', undo.redo),
+            shortcut: 'Ctrl+Shift+Z',
+            disabled: !undo.redo || busy,
+            run: () => this.store.undo(true),
+          },
           { label: 'Buscar e comandos', shortcut: 'Ctrl+K', run: () => this.openPalette() },
           { label: 'Alternar repositório', shortcut: 'Ctrl+P', run: () => this.openPalette() },
         ],
@@ -499,7 +513,13 @@ export class App {
       event.preventDefault();
       void fn();
     };
-    if (mod && (key === 'k' || key === 'p')) take(() => this.openPalette());
+    const typing =
+      event.target instanceof HTMLElement &&
+      (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName));
+    if (mod && key === 'z' && !typing && this.store.repo())
+      take(() => this.store.undo(event.shiftKey));
+    else if (mod && key === 'y' && !typing && this.store.repo()) take(() => this.store.undo(true));
+    else if (mod && (key === 'k' || key === 'p')) take(() => this.openPalette());
     else if (mod && event.shiftKey && key === 'o') take(() => this.cloneRepo());
     else if (mod && event.altKey && key === 'n') take(() => this.initRepo());
     else if (mod && key === 'o') take(() => this.openRepo());

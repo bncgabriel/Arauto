@@ -41,6 +41,7 @@ import type { RepoSummary } from './bindings/RepoSummary';
 import type { ResetMode } from './bindings/ResetMode';
 import type { SearchHit } from './bindings/SearchHit';
 import type { StashAction } from './bindings/StashAction';
+import type { UndoState } from './bindings/UndoState';
 
 /**
  * Comandos do núcleo Rust: nome → argumentos e retorno. Toda chamada passa por
@@ -58,6 +59,9 @@ interface Commands {
   repo_close: { args: R; result: void };
   repo_refresh: { args: R; result: RepoSummary };
   repo_init: { args: { path: string }; result: RepoSummary };
+  undo_state: { args: R; result: UndoState };
+  undo: { args: R; result: UndoState };
+  redo: { args: R; result: UndoState };
   job_cancel: { args: { id: number }; result: boolean };
   repo_clone: {
     args: {

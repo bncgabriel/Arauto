@@ -9,6 +9,7 @@ pub mod ops;
 pub mod read;
 pub mod refs;
 pub mod status;
+pub mod undo;
 pub mod version;
 
 pub use cli::{GitCli, GitOutput, RunOpts};

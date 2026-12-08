@@ -5,6 +5,7 @@ import type { ForgeAccount } from '../ipc/bindings/ForgeAccount';
 import type { ForgeRepo } from '../ipc/bindings/ForgeRepo';
 import type { RepoStatus } from '../ipc/bindings/RepoStatus';
 import type { RepoSummary } from '../ipc/bindings/RepoSummary';
+import type { UndoState } from '../ipc/bindings/UndoState';
 import { IpcError, IpcService } from '../ipc/ipc.service';
 import { type ProviderKind, asProviderKind, githubKind } from '../ui/provider';
 
@@ -131,10 +132,19 @@ export class RepoStore {
       localStorage.setItem(SESSION_KEY, JSON.stringify({ tabs, active }));
     });
     if (!this.ipc.available) return;
+    // Outro repositório na frente: o que dá para desfazer é o dele.
+    const repoId = computed(() => this.repo()?.id);
+    effect(() => {
+      const id = repoId();
+      untracked(() => void this.reloadUndo(id));
+    });
     const unlisten = this.ipc.on('repo://changed', (ev) => {
       if (ev.repo !== this.repo()?.id) return;
       void this.reloadStatus();
-      if (ev.refs) void this.reloadGraph();
+      if (ev.refs) {
+        void this.reloadGraph();
+        void this.reloadUndo();
+      }
     });
     inject(DestroyRef).onDestroy(() => void unlisten.then((fn) => fn()));
   }
@@ -203,6 +213,32 @@ export class RepoStore {
     const next = rest[Math.min(i, rest.length - 1)];
     if (next) await this.open(next.path);
     else this.close();
+  }
+
+  /** O que dá para desfazer e refazer no repositório aberto. */
+  readonly undoState = signal<UndoState>({});
+
+  async reloadUndo(id = this.repo()?.id): Promise<void> {
+    if (id === undefined) {
+      this.undoState.set({});
+      return;
+    }
+    let state: UndoState = {};
+    try {
+      state = await this.ipc.call('undo_state', { repo: id });
+    } catch {
+      // Sem histórico: fica tudo desligado.
+    }
+    if (this.repo()?.id === id) this.undoState.set(state);
+  }
+
+  /** Desfaz (ou refaz) a última operação do app neste repositório. */
+  async undo(redo = false): Promise<void> {
+    const r = this.repo();
+    if (!r || this.busy()) return;
+    if (!(redo ? this.undoState().redo : this.undoState().undo)) return;
+    await this.run(() => this.ipc.call(redo ? 'redo' : 'undo', { repo: r.id }));
+    await this.reloadUndo();
   }
 
   async reloadStatus(): Promise<void> {
