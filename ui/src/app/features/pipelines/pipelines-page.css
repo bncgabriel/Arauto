@@ -1,0 +1,417 @@
+:host {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px 10px;
+}
+
+h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.filter {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.filter[aria-pressed='true'],
+.filter[aria-pressed='true']:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  padding: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.row[aria-selected='true'],
+.row[aria-selected='true']:hover {
+  background: var(--selection);
+}
+
+.row-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.time.running {
+  color: var(--warning);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.faint {
+  color: var(--text-faint);
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--text-muted);
+}
+
+.empty p {
+  margin: 0 0 12px;
+}
+
+/* Ícone de situação: círculo com ✓/✕, anel girando quando roda. */
+.state-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  font-size: 11.5px;
+}
+
+.state-icon.small-icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 0;
+  font-size: 10px;
+}
+
+.state-icon.success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.state-icon.failure {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.state-icon.cancelled,
+.state-icon.skipped {
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+
+.state-icon.running {
+  border: 2px solid var(--warning);
+  border-top-color: transparent;
+  animation: spin 1s linear infinite;
+}
+
+.state-icon.queued {
+  border: 2px solid var(--border-strong);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-icon.running {
+    animation: none;
+  }
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.pill.running,
+.pill.queued {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.pill.success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.pill.failure {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.pill.cancelled,
+.pill.skipped {
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+
+.jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px 12px;
+}
+
+.progress-text {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+
+.bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 20px 28px;
+  max-height: 240px;
+  margin-top: 8px;
+  overflow-y: auto;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stage-name {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.job.success {
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.job.failure {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+.job.queued,
+.job.skipped {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.job[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--selection);
+}
+
+.log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 20px 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.log-body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 0;
+  overflow: auto;
+  background: var(--chrome);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.log-body p {
+  margin: 0 12px 8px;
+}
+
+.line {
+  display: flex;
+  gap: 12px;
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.line.err {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.ln {
+  flex: none;
+  width: 44px;
+  color: var(--text-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.step {
+  flex: none;
+  width: 72px;
+}
+
+.step.success {
+  color: var(--success);
+}
+
+.step.failure {
+  color: var(--danger);
+}
+
+.step.running {
+  color: var(--warning);
+}
+
+.step.queued,
+.step.skipped,
+.step.cancelled {
+  color: var(--text-muted);
+}
+
+.foot {
+  padding: 6px 20px 10px;
+}

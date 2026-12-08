@@ -29,7 +29,10 @@ import type { IssueOptions } from './bindings/IssueOptions';
 import type { IssueState } from './bindings/IssueState';
 import type { NewIssue } from './bindings/NewIssue';
 import type { JobEvent } from './bindings/JobEvent';
+import type { JobLog } from './bindings/JobLog';
 import type { PendingOp } from './bindings/PendingOp';
+import type { PipelineJob } from './bindings/PipelineJob';
+import type { PipelineRun } from './bindings/PipelineRun';
 import type { PlanCommit } from './bindings/PlanCommit';
 import type { RebaseStep } from './bindings/RebaseStep';
 import type { RepoChanged } from './bindings/RepoChanged';
@@ -120,6 +123,12 @@ interface Commands {
     args: R & { number: number; event: ReviewEvent; body: string };
     result: void;
   };
+  forge_runs: { args: R; result: PipelineRun[] };
+  forge_run_jobs: { args: R & { run: number }; result: PipelineJob[] };
+  forge_job_log: { args: R & { job: number }; result: JobLog };
+  forge_run_cancel: { args: R & { run: number }; result: void };
+  forge_run_rerun_failed: { args: R & { run: number }; result: void };
+  forge_job_rerun: { args: R & { job: number }; result: void };
   forge_pull_merge: {
     args: R & { number: number; method: MergeMethod; deleteBranch: string | null };
     result: void;

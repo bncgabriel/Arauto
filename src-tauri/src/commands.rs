@@ -9,9 +9,9 @@ use std::sync::Arc;
 use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
 use arauto_forge::{
     AccountRepo, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo,
-    GITHUB_CLIENT_ID, GITHUB_SCOPES, GitHub, Issue, IssueOptions, IssueState, Label, MergeMethod,
-    Milestone, MyWork, NewIssue, NewPull, Poll, PrComment, PrCommit, PrReview, PullRequest,
-    ReviewEvent, login_http_client, parse_remote,
+    GITHUB_CLIENT_ID, GITHUB_SCOPES, GitHub, Issue, IssueOptions, IssueState, JobLog, Label,
+    MergeMethod, Milestone, MyWork, NewIssue, NewPull, PipelineJob, PipelineRun, Poll, PrComment,
+    PrCommit, PrReview, PullRequest, ReviewEvent, login_http_client, parse_remote,
 };
 use arauto_git::GitCli;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
@@ -109,6 +109,12 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_pull_comment,
         forge_pull_review,
         forge_pull_merge,
+        forge_runs,
+        forge_run_jobs,
+        forge_job_log,
+        forge_run_cancel,
+        forge_run_rerun_failed,
+        forge_job_rerun,
         fetch_pull,
         forge_my_work,
     ]
@@ -1128,6 +1134,47 @@ async fn forge_pull_merge(
     let (gh, f, _) = repo_github(&state, repo).await?;
     gh.merge(&f.owner, &f.name, number, method, delete_branch.as_deref())
         .await
+}
+
+/// Execuções do GitHub Actions do repositório aberto.
+#[tauri::command]
+async fn forge_runs(state: State<'_, AppState>, repo: u32) -> Result<Vec<PipelineRun>> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.runs(&f.owner, &f.name).await
+}
+
+#[tauri::command]
+async fn forge_run_jobs(
+    state: State<'_, AppState>,
+    repo: u32,
+    run: u64,
+) -> Result<Vec<PipelineJob>> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.run_jobs(&f.owner, &f.name, run).await
+}
+
+#[tauri::command]
+async fn forge_job_log(state: State<'_, AppState>, repo: u32, job: u64) -> Result<JobLog> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.job_log(&f.owner, &f.name, job).await
+}
+
+#[tauri::command]
+async fn forge_run_cancel(state: State<'_, AppState>, repo: u32, run: u64) -> Result<()> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.cancel_run(&f.owner, &f.name, run).await
+}
+
+#[tauri::command]
+async fn forge_run_rerun_failed(state: State<'_, AppState>, repo: u32, run: u64) -> Result<()> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.rerun_failed(&f.owner, &f.name, run).await
+}
+
+#[tauri::command]
+async fn forge_job_rerun(state: State<'_, AppState>, repo: u32, job: u64) -> Result<()> {
+    let (gh, f, _) = repo_github(&state, repo).await?;
+    gh.rerun_job(&f.owner, &f.name, job).await
 }
 
 #[tauri::command]

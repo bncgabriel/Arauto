@@ -10,6 +10,7 @@ import {
 import type { RefInfo } from '../../core/ipc/bindings/RefInfo';
 import type { StashAction } from '../../core/ipc/bindings/StashAction';
 import type { StashInfo } from '../../core/ipc/bindings/StashInfo';
+import { PipelinesStore } from '../../core/forge/pipelines.store';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
@@ -32,6 +33,7 @@ export class Sidebar {
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
+  protected readonly ci = inject(PipelinesStore);
   protected readonly drag = inject(BranchDrag);
 
   private readonly refs = computed(() => this.store.status()?.refs ?? []);

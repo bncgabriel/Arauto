@@ -1,0 +1,249 @@
+<section class="list" aria-label="Execuções">
+  <div class="list-head">
+    <h1>Pipelines</h1>
+    @if (ci.ready()) {
+      <button
+        type="button"
+        class="small ghost"
+        [disabled]="ci.list.isLoading()"
+        (click)="ci.refresh()"
+      >
+        Atualizar
+      </button>
+    }
+  </div>
+  @if (!store.forge()) {
+    <p class="empty">Este repositório não tem um remoto no GitHub.</p>
+  } @else if (!store.account()) {
+    <div class="empty">
+      <p>Conecte a conta do GitHub para acompanhar as execuções de CI.</p>
+      <button type="button" class="primary" (click)="connect.emit()">Conectar GitHub</button>
+    </div>
+  } @else {
+    <div class="tabs-row" role="group" aria-label="Filtro">
+      @for (f of filters; track f[0]) {
+        <button
+          type="button"
+          class="filter"
+          [attr.aria-pressed]="ci.filter() === f[0]"
+          (click)="ci.filter.set(f[0])"
+        >
+          {{ f[1] }}
+          @if (countOf(f[0]); as n) {
+            {{ n }}
+          }
+        </button>
+      }
+    </div>
+    <div class="rows" role="listbox" aria-label="Lista de execuções">
+      @if (ci.list.isLoading() && !ci.list.hasValue()) {
+        <p class="empty">Carregando…</p>
+      } @else if (ci.list.error()) {
+        <p class="empty danger-text">Não foi possível carregar as execuções.</p>
+      } @else if (!ci.shown().length) {
+        <p class="empty">Nenhuma execução aqui.</p>
+      }
+      @for (r of ci.shown(); track r.id) {
+        @let st = stateOf(r);
+        <button
+          type="button"
+          role="option"
+          class="row"
+          [attr.aria-selected]="ci.current()?.id === r.id"
+          (click)="ci.select(r.id)"
+        >
+          <span class="state-icon" [class]="st" role="img" [attr.aria-label]="label[st]">
+            @switch (st) {
+              @case ('success') {
+                ✓
+              }
+              @case ('failure') {
+                ✕
+              }
+              @case ('cancelled') {
+                –
+              }
+            }
+          </span>
+          <span class="row-body">
+            <span class="row-top">
+              <span class="row-name">{{ r.workflow }} #{{ r.number }} · {{ r.branch }}</span>
+              <span class="time" [class.running]="st === 'running'">{{ runTime(r) }}</span>
+            </span>
+            @if (st === 'failure') {
+              <span class="small danger-text ellipsis">Falhou · {{ r.title }}</span>
+            } @else {
+              <span class="small muted ellipsis">{{ r.title }}</span>
+            }
+            <span class="small faint"
+              >{{ r.pull ? 'PR #' + r.pull + ' · ' : '' }}{{ r.actor }} · {{ when(r) }}</span
+            >
+          </span>
+        </button>
+      }
+    </div>
+  }
+</section>
+
+<main class="detail" aria-label="Execução">
+  @if (ci.current(); as run) {
+    @let st = stateOf(run);
+    <header class="detail-head">
+      <div class="grow">
+        <div class="title-row">
+          <span class="pill" [class]="st"
+            >{{ label[st] }}{{ run.started_at ? ' · ' + runTime(run) : '' }}</span
+          >
+          <h2>{{ run.workflow }} #{{ run.number }}</h2>
+        </div>
+        <span class="muted small">
+          {{ run.branch }} · <span class="mono">{{ run.sha.slice(0, 7) }}</span> ·
+          {{ source(run) }} · {{ store.forge()?.host }}
+        </span>
+      </div>
+      @if (isActive(run.status)) {
+        <label class="check small">
+          <input
+            type="checkbox"
+            [checked]="ci.isWatched(run)"
+            (change)="ci.setWatched(run, $any($event.target).checked)"
+          />
+          Avisar quando terminar
+        </label>
+      }
+      <button type="button" (click)="open(run.url)">Abrir no navegador</button>
+      @if (isActive(run.status)) {
+        <button type="button" class="danger" (click)="ci.cancel(run)">Cancelar</button>
+      } @else if (st === 'failure' || st === 'cancelled') {
+        <button type="button" class="primary" (click)="ci.rerunFailed(run)">
+          Repetir o que falhou
+        </button>
+      }
+    </header>
+
+    <section class="jobs" aria-label="Jobs">
+      @if (ci.jobs.error()) {
+        <p class="danger-text small">Não foi possível carregar os jobs.</p>
+      } @else if (progress().total) {
+        <div class="progress-text small muted">
+          <span>{{ progress().done }} de {{ progress().total }} jobs concluídos</span>
+          @if (eta(); as e) {
+            <span>previsão: {{ e }}, pela média das últimas execuções</span>
+          }
+        </div>
+        <div
+          class="bar"
+          role="progressbar"
+          aria-label="Jobs concluídos"
+          aria-valuemin="0"
+          [attr.aria-valuemax]="progress().total"
+          [attr.aria-valuenow]="progress().done"
+        >
+          <div [style.width.%]="(progress().done / progress().total) * 100"></div>
+        </div>
+        <div class="stages">
+          @for (s of stages(); track s.name) {
+            <div class="stage">
+              <span class="stage-name">{{ s.name }}</span>
+              @for (j of s.jobs; track j.id) {
+                @let js = stateOf(j);
+                <button
+                  type="button"
+                  class="job"
+                  [class]="js"
+                  [attr.aria-pressed]="ci.currentJob()?.id === j.id"
+                  (click)="ci.selectedJob.set(j.id)"
+                >
+                  <span
+                    class="state-icon small-icon"
+                    [class]="js"
+                    role="img"
+                    [attr.aria-label]="label[js]"
+                  >
+                    @switch (js) {
+                      @case ('success') {
+                        ✓
+                      }
+                      @case ('failure') {
+                        ✕
+                      }
+                      @case ('cancelled') {
+                        –
+                      }
+                    }
+                  </span>
+                  <span class="grow ellipsis">{{ j.name }}</span>
+                  <span class="time small">{{ jobTime(j) }}</span>
+                </button>
+              }
+            </div>
+          }
+        </div>
+      } @else if (ci.jobs.isLoading()) {
+        <p class="muted small">Carregando os jobs…</p>
+      }
+    </section>
+
+    @if (ci.currentJob(); as job) {
+      <section class="log" aria-label="Log do job">
+        <header class="log-head">
+          <span class="grow">
+            <strong>Log · {{ job.name }}</strong>
+            <span class="muted small">
+              {{ job.runner ? ' runner ' + job.runner : '' }}
+              {{ isActive(job.status) ? ' · ao vivo' : '' }}
+            </span>
+          </span>
+          <label class="check small">
+            <input
+              type="checkbox"
+              [checked]="follow()"
+              (change)="follow.set($any($event.target).checked)"
+            />
+            Rolar junto
+          </label>
+          @if (!isActive(job.status)) {
+            <button type="button" class="small" (click)="ci.rerunJob(job)">Repetir job</button>
+          }
+          <button type="button" class="small ghost" (click)="open(job.url)">Abrir</button>
+        </header>
+        <div class="log-body mono" #logBox tabindex="0" aria-label="Linhas do log">
+          @if (isActive(job.status)) {
+            <p class="muted">O GitHub publica o log quando o job termina. Passos até agora:</p>
+            @for (step of job.steps; track step.number) {
+              @let ss = stateOf(step);
+              <div class="line">
+                <span class="ln">{{ step.number }}</span>
+                <span [class]="'step ' + ss">{{ label[ss] }}</span>
+                <span>{{ step.name }}</span>
+              </div>
+            }
+          } @else if (ci.log.error()) {
+            <p class="danger-text">Não foi possível carregar o log.</p>
+          } @else if (ci.log.hasValue()) {
+            @let log = ci.log.value();
+            @if (!log.available) {
+              <p class="muted">O log deste job não está disponível.</p>
+            }
+            @for (line of log.lines; track $index) {
+              <div class="line" [class.err]="line.startsWith('Erro: ')">
+                <span class="ln">{{ log.first_line + $index }}</span>
+                <span class="text">{{ line }}</span>
+              </div>
+            }
+          } @else {
+            <p class="muted">Carregando o log…</p>
+          }
+        </div>
+      </section>
+    }
+  } @else if (ci.ready() && ci.list.hasValue()) {
+    <p class="empty">Selecione uma execução.</p>
+  }
+  @if (ci.runningCount(); as n) {
+    <footer class="foot small muted">
+      {{ n }} {{ n === 1 ? 'pipeline rodando' : 'pipelines rodando' }} · atualiza a cada 5 s
+      enquanto houver execução ativa
+    </footer>
+  }
+</main>

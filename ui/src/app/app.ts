@@ -34,6 +34,7 @@ import { IssuesPage } from './features/issues/issues-page';
 import { NewIssue } from './features/issues/new-issue';
 import { NewPull } from './features/pulls/new-pull';
 import { PullsPage } from './features/pulls/pulls-page';
+import { PipelinesPage } from './features/pipelines/pipelines-page';
 import { MyWork } from './features/work/my-work';
 import { ConflictsPage } from './features/conflicts/conflicts-page';
 import { RebasePage } from './features/rebase/rebase-page';
@@ -83,6 +84,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     Palette,
     SettingsPage,
     AccountDialog,
+    PipelinesPage,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -208,6 +210,11 @@ export class App {
             label: 'Ver pull requests',
             disabled: !forge,
             run: () => this.store.view.set('pulls'),
+          },
+          {
+            label: 'Ver pipelines (CI)',
+            disabled: !forge,
+            run: () => this.store.view.set('pipelines'),
           },
           {
             label: 'Ver issues',
