@@ -160,7 +160,7 @@ interface Commands {
   create_tag: { args: R & { name: string; rev: string; message: string }; result: void };
   delete_tag: { args: R & { name: string }; result: void };
   push_tag: { args: R & { remote: string; name: string }; result: void };
-  fetch: { args: R; result: void };
+  fetch: { args: R & { prune?: boolean }; result: void };
   pull: { args: R; result: void };
   push: { args: R & { forceWithLease: boolean }; result: void };
 }

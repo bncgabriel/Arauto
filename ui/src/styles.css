@@ -60,6 +60,86 @@
   --diff-del: #2d1517;
   --diff-del-text: #ffd7d7;
   --diff-empty: #12161d;
+
+  --accent-hover: color-mix(in srgb, var(--accent) 86%, #fff);
+  --accent-border: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  --surface-sunken: #121720;
+  --border-soft: #1f2631;
+  --tag-bg: #232a35;
+  --dialog-bg: #141921;
+  --dialog-border: #2c3442;
+  --code-size: 13px;
+}
+
+/* Tema claro: mesmos nomes, valores para fundo branco (contraste AA no texto). */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --chrome: #eef1f5;
+  --sidebar: #f3f5f8;
+  --surface: #ffffff;
+  --surface-raised: #eef1f5;
+  --surface-hover: #f5f7fa;
+  --border: #e1e5eb;
+  --border-strong: #d3d9e1;
+  --border-control: #c3cad5;
+  --row-border: #edf0f4;
+
+  --text: #17202b;
+  --text-soft: #2c3643;
+  --text-dim: #3d4856;
+  --text-muted: #556171;
+  --text-faint: #6b7583;
+
+  --accent-text: color-mix(in srgb, var(--accent) 80%, #000);
+  --accent-soft: color-mix(in srgb, var(--accent) 70%, #000);
+  --selection: color-mix(in srgb, var(--accent) 10%, #fff);
+  --selection-strong: color-mix(in srgb, var(--accent) 16%, #fff);
+  --selection-pill: color-mix(in srgb, var(--accent) 24%, #fff);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, #000);
+
+  --success: #12784f;
+  --success-bg: #dcf5e9;
+  --online: #16a36a;
+  --warning: #9a5a0e;
+  --warning-bg: #fdecd6;
+  --pending: #8a6a00;
+  --pending-bg: #fbf1cc;
+  --danger: #c22b31;
+  --danger-strong: #d8343a;
+  --danger-bg: #fde3e3;
+  --violet: #5b3fc4;
+  --violet-bg: #ece7ff;
+  --violet-border: #c9bdf6;
+
+  --lane-0: #2f6fe4;
+  --lane-1: #d9822b;
+  --lane-2: #7c5cff;
+  --lane-3: #16a36a;
+  --lane-4: #d6407a;
+  --lane-5: #0e9bb5;
+  --lane-6: #b58a00;
+  --lane-7: #d8343a;
+
+  --diff-add: #e3f6ea;
+  --diff-add-text: #0f3d27;
+  --diff-del: #fde8e8;
+  --diff-del-text: #5a1518;
+  --diff-empty: #f5f7fa;
+
+  --surface-sunken: #f5f7fa;
+  --border-soft: #e1e5eb;
+  --tag-bg: #e6eaf0;
+  --dialog-bg: #ffffff;
+  --dialog-border: #d3d9e1;
+}
+
+/* Densidade compacta: tudo um pouco menor. */
+:root[data-density='compact'] body {
+  font-size: 12px;
+}
+
+:root[data-density='compact'] button {
+  height: 26px;
 }
 
 html,
@@ -122,7 +202,7 @@ button.primary {
 }
 
 button.primary:hover:not(:disabled) {
-  background: #3b7bef;
+  background: var(--accent-hover);
 }
 
 button.danger {

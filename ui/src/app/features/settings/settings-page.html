@@ -14,28 +14,122 @@
 </nav>
 
 <main class="content">
+  @let s = settings.value();
   @switch (section()) {
     @case ('geral') {
       <header>
         <h1>Geral</h1>
+        <span class="muted">Comportamento ao abrir, sincronização e notificações.</span>
       </header>
+
       <section>
-        <label class="check"
-          ><input
-            type="checkbox"
-            [checked]="settings.value().reopenTabs"
-            (change)="settings.update({ reopenTabs: $any($event.target).checked })"
-          />Reabrir as abas da última sessão ao iniciar</label
-        >
-        <label class="check"
-          ><input
-            type="checkbox"
-            [checked]="avatars.choice() === 'on'"
-            (change)="avatars.choose($any($event.target).checked)"
-          />Mostrar fotos dos autores (o email de cada autor é enviado ao GitHub)</label
-        >
+        <h2>Ao abrir o Arauto</h2>
+        <div class="table">
+          <label class="tr opt">
+            <span class="grow">Reabrir as abas da última sessão</span>
+            <input
+              type="checkbox"
+              role="switch"
+              [checked]="s.reopenTabs"
+              (change)="settings.update({ reopenTabs: checked($event) })"
+            />
+          </label>
+          <div class="tr opt">
+            <span class="grow"
+              >Pasta padrão para clones <span class="hint mono">{{ s.cloneDir || '~' }}</span></span
+            >
+            <button type="button" class="small" (click)="chooseCloneDir()">Escolher…</button>
+          </div>
+          <label class="tr opt">
+            <span class="grow"
+              >Mostrar fotos dos autores
+              <span class="hint">O e-mail de cada autor é enviado ao GitHub.</span></span
+            >
+            <input
+              type="checkbox"
+              role="switch"
+              [checked]="avatars.choice() === 'on'"
+              (change)="avatars.choose(checked($event))"
+            />
+          </label>
+        </div>
       </section>
-      <p class="muted">Arauto {{ version() }} · nenhuma telemetria enviada.</p>
+
+      <section>
+        <h2>Sincronização</h2>
+        <div class="table">
+          <label class="tr opt">
+            <span class="grow"
+              >Fetch automático
+              <span class="hint"
+                >Só do repositório aberto, sem atrapalhar o que estiver rodando.</span
+              ></span
+            >
+            <input
+              type="checkbox"
+              role="switch"
+              [checked]="s.autoFetch"
+              (change)="settings.update({ autoFetch: checked($event) })"
+            />
+          </label>
+          <div class="tr opt">
+            <label class="grow" for="fetch-minutes">Intervalo</label>
+            <select
+              id="fetch-minutes"
+              class="text-input"
+              [disabled]="!s.autoFetch"
+              [value]="s.fetchMinutes"
+              (change)="settings.update({ fetchMinutes: +$any($event.target).value })"
+            >
+              @for (m of fetchIntervals; track m) {
+                <option [value]="m" [selected]="m === s.fetchMinutes">
+                  A cada {{ m }} minutos
+                </option>
+              }
+            </select>
+          </div>
+          <label class="tr opt">
+            <span class="grow">Limpar branches remotas apagadas (prune)</span>
+            <input
+              type="checkbox"
+              role="switch"
+              [checked]="s.prune"
+              (change)="settings.update({ prune: checked($event) })"
+            />
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <h2>Notificações do sistema</h2>
+        <div class="table">
+          <label class="tr opt">
+            <span class="grow">Pipeline terminou</span>
+            <input
+              type="checkbox"
+              role="switch"
+              [checked]="s.notifyPipelines"
+              (change)="settings.update({ notifyPipelines: checked($event) })"
+            />
+          </label>
+          <label class="tr opt">
+            <span class="grow"
+              >Só os que você marcou para acompanhar
+              <span class="hint">Os seus já vêm marcados.</span></span
+            >
+            <input
+              type="checkbox"
+              role="switch"
+              [disabled]="!s.notifyPipelines"
+              [checked]="s.notifyOnlyWatched"
+              (change)="settings.update({ notifyOnlyWatched: checked($event) })"
+            />
+          </label>
+        </div>
+      </section>
+      <p class="muted">
+        Arauto {{ version() }} · nenhuma telemetria enviada: nada sai do seu computador.
+      </p>
     }
     @case ('contas') {
       <header>
@@ -168,6 +262,144 @@
             (change)="setRule('limit60', $any($event.target).checked)"
           />Limitar o nome a 60 caracteres</label
         >
+      </section>
+    }
+    @case ('aparencia') {
+      <header>
+        <h1>Aparência e idioma</h1>
+        <span class="muted">Tema, cores, densidade, fontes e datas.</span>
+      </header>
+
+      <section>
+        <h2>Tema</h2>
+        <div class="choices" role="radiogroup" aria-label="Tema">
+          @for (t of themes; track t[0]) {
+            <button
+              type="button"
+              role="radio"
+              class="choice"
+              [attr.aria-checked]="s.theme === t[0]"
+              (click)="settings.update({ theme: t[0] })"
+            >
+              <span class="swatch-theme" [attr.data-preview]="t[0]" aria-hidden="true"></span>
+              {{ t[1] }}
+            </button>
+          }
+        </div>
+      </section>
+
+      <section>
+        <h2>Cor de destaque</h2>
+        <div class="accents" role="radiogroup" aria-label="Cor de destaque">
+          @for (a of accents; track a[0]) {
+            <button
+              type="button"
+              role="radio"
+              class="accent"
+              [style.background]="a[0]"
+              [attr.aria-checked]="s.accent === a[0]"
+              [attr.aria-label]="a[1]"
+              [title]="a[1]"
+              (click)="settings.update({ accent: a[0] })"
+            ></button>
+          }
+        </div>
+      </section>
+
+      <section>
+        <h2>Texto</h2>
+        <div class="table">
+          <div class="tr opt">
+            <span class="grow">Densidade</span>
+            <span class="segmented" role="radiogroup" aria-label="Densidade">
+              @for (d of densities; track d[0]) {
+                <button
+                  type="button"
+                  role="radio"
+                  [attr.aria-checked]="s.density === d[0]"
+                  (click)="settings.update({ density: d[0] })"
+                >
+                  {{ d[1] }}
+                </button>
+              }
+            </span>
+          </div>
+          <div class="tr opt">
+            <label class="grow" for="lang"
+              >Idioma
+              <span class="hint">Inglês chega junto com a tradução da interface.</span></label
+            >
+            <select id="lang" class="text-input" disabled>
+              <option>Português (Brasil)</option>
+            </select>
+          </div>
+          <div class="tr opt">
+            <label class="grow" for="code-font">Fonte do código</label>
+            <select
+              id="code-font"
+              class="text-input"
+              (change)="settings.update({ codeFont: $any($event.target).value })"
+            >
+              <option value="jetbrains" [selected]="s.codeFont === 'jetbrains'">
+                JetBrains Mono
+              </option>
+              <option value="system" [selected]="s.codeFont === 'system'">
+                Monoespaçada do sistema
+              </option>
+            </select>
+          </div>
+          <div class="tr opt">
+            <label class="grow" for="code-size">Tamanho do código</label>
+            <span class="stepper">
+              <button
+                type="button"
+                class="small"
+                aria-label="Diminuir"
+                [disabled]="s.codeSize <= 10"
+                (click)="settings.update({ codeSize: s.codeSize - 1 })"
+              >
+                −
+              </button>
+              <output id="code-size" class="mono">{{ s.codeSize }} px</output>
+              <button
+                type="button"
+                class="small"
+                aria-label="Aumentar"
+                [disabled]="s.codeSize >= 18"
+                (click)="settings.update({ codeSize: s.codeSize + 1 })"
+              >
+                +
+              </button>
+            </span>
+          </div>
+          <div class="tr opt">
+            <label class="grow" for="dates">Datas</label>
+            <select
+              id="dates"
+              class="text-input"
+              (change)="settings.update({ dateStyle: $any($event.target).value })"
+            >
+              <option value="relative" [selected]="s.dateStyle === 'relative'">
+                Relativas ({{ sampleRelative }})
+              </option>
+              <option value="absolute" [selected]="s.dateStyle === 'absolute'">
+                Exatas ({{ sampleExact }})
+              </option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Prévia</h2>
+        <div class="preview">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="ref">feature/ARAUTO-31</span>
+          <span class="grow">feat(forge): formulário único de PR/MR</span>
+          <code class="mono">a81c92f</code>
+        </div>
+        <pre class="preview-code mono"><span class="add">+ const pronto = true;</span>
+<span class="del">- const pronto = false;</span></pre>
       </section>
     }
     @case ('atalhos') {

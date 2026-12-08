@@ -8,18 +8,24 @@ import {
   output,
 } from '@angular/core';
 
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+
 import { AccountsStore } from '../../core/forge/accounts.store';
 import { AvatarCache } from '../../core/graph/avatars';
 import { RepoStore } from '../../core/repo/repo.store';
 import {
+  ACCENTS,
   applyPattern,
   type BranchPattern,
+  type Density,
+  type Theme,
   SettingsStore,
   suggestedKey,
 } from '../../core/settings/settings.store';
+import { exactTime } from '../../core/ui/format';
 import { ProviderBadge } from '../../core/ui/provider';
 
-export type SettingsSection = 'geral' | 'contas' | 'branches' | 'atalhos';
+export type SettingsSection = 'geral' | 'contas' | 'branches' | 'aparencia' | 'atalhos';
 
 const SHORTCUTS: [string, string][] = [
   ['Ctrl K', 'Buscar e comandos (command palette)'],
@@ -29,6 +35,8 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl Shift O', 'Clonar repositório'],
   ['Ctrl Alt N', 'Novo repositório'],
   ['Ctrl B', 'Nova branch'],
+  ['Ctrl Z', 'Desfazer a última operação'],
+  ['Ctrl Shift Z', 'Refazer'],
   ['Ctrl ,', 'Configurações'],
   ['Ctrl Enter', 'Fazer commit (na caixa de mensagem)'],
   ['Ctrl Q', 'Sair'],
@@ -58,8 +66,32 @@ export class SettingsPage {
     ['geral', 'Geral'],
     ['contas', 'Contas e instâncias'],
     ['branches', 'Padrões de branch'],
+    ['aparencia', 'Aparência e idioma'],
     ['atalhos', 'Atalhos'],
   ];
+
+  protected readonly fetchIntervals = [1, 5, 10, 15, 30, 60];
+  protected readonly accents = ACCENTS;
+  protected readonly themes: [Theme, string][] = [
+    ['dark', 'Escuro'],
+    ['light', 'Claro'],
+    ['system', 'Seguir o sistema'],
+  ];
+  protected readonly densities: [Density, string][] = [
+    ['comfortable', 'Confortável'],
+    ['compact', 'Compacta'],
+  ];
+  protected readonly sampleRelative = 'há 2 horas';
+  protected readonly sampleExact = exactTime(Date.now() / 1000 - 7200);
+
+  protected checked(event: Event): boolean {
+    return (event.target as HTMLInputElement).checked;
+  }
+
+  protected async chooseCloneDir(): Promise<void> {
+    const dir = await openDialog({ directory: true, title: 'Pasta padrão para clones' });
+    if (typeof dir === 'string') this.settings.update({ cloneDir: dir });
+  }
 
   /** Repositórios conhecidos (abas e recentes), para a chave do projeto. */
   protected readonly repos = computed(() => {

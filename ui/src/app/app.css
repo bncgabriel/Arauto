@@ -367,7 +367,7 @@ kbd {
 }
 
 .search:hover:not(:disabled) {
-  border-color: #3a5d99;
+  border-color: var(--accent-border);
   background: var(--surface-raised);
 }
 
@@ -393,7 +393,7 @@ kbd {
   width: 34px;
   height: 34px;
   padding: 0;
-  border-color: #3b3360;
+  border-color: var(--violet-border);
   border-radius: 50%;
   background: var(--violet-bg);
   color: var(--violet);

@@ -1,4 +1,13 @@
-import { applyPattern, slug, suggestedKey } from './settings.store';
+import { TestBed } from '@angular/core/testing';
+
+import { exactTime, relativeTime } from '../ui/format';
+import {
+  DEFAULT_SETTINGS,
+  SettingsStore,
+  applyPattern,
+  slug,
+  suggestedKey,
+} from './settings.store';
 
 const rules = { slugTitle: true, limit60: true };
 
@@ -51,5 +60,42 @@ describe('padrões de branch', () => {
     expect(suggestedKey('site-docs')).toBe('SITE-DOCS');
     expect(suggestedKey('Café app')).toBe('CAFE-APP');
     expect(slug('  Olá, Mundo!  ')).toBe('ola-mundo');
+  });
+});
+
+describe('SettingsStore', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('corrige valores salvos fora do intervalo', () => {
+    localStorage.setItem(
+      'arauto.settings',
+      JSON.stringify({ fetchMinutes: 0.2, codeSize: 99, accent: 'red' }),
+    );
+    const s = TestBed.inject(SettingsStore).value();
+    expect(s.fetchMinutes).toBe(1);
+    expect(s.codeSize).toBe(18);
+    expect(s.accent).toBe(DEFAULT_SETTINGS.accent);
+  });
+
+  it('aplica tema, densidade e cor de destaque no documento', () => {
+    const store = TestBed.inject(SettingsStore);
+    store.update({ theme: 'light', density: 'compact', accent: '#7c5cff', codeSize: 15 });
+    TestBed.tick();
+    const root = document.documentElement;
+    expect(root.dataset['theme']).toBe('light');
+    expect(root.dataset['density']).toBe('compact');
+    expect(root.style.getPropertyValue('--accent')).toBe('#7c5cff');
+    expect(root.style.getPropertyValue('--code-size')).toBe('15px');
+  });
+
+  it('troca as datas relativas pelas exatas', () => {
+    const store = TestBed.inject(SettingsStore);
+    const t = Date.now() / 1000 - 7200;
+    store.update({ dateStyle: 'relative' });
+    TestBed.tick();
+    expect(relativeTime(t)).toBe('há 2 horas');
+    store.update({ dateStyle: 'absolute' });
+    TestBed.tick();
+    expect(relativeTime(t)).toBe(exactTime(t));
   });
 });

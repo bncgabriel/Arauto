@@ -19,6 +19,7 @@ import { decodeWindow, type GraphRow } from '../../core/graph/graph-wire';
 import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
+import { SettingsStore } from '../../core/settings/settings.store';
 import { RepoStore } from '../../core/repo/repo.store';
 import { drawGraph, GRAPH_METRICS, type WipMarker } from './graph-painter';
 
@@ -54,6 +55,7 @@ export class GraphView {
   protected readonly store = inject(RepoStore);
   protected readonly drag = inject(BranchDrag);
   protected readonly avatars = inject(AvatarCache);
+  private readonly settings = inject(SettingsStore);
 
   readonly repo = input.required<RepoSummary>();
 
@@ -182,6 +184,7 @@ export class GraphView {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const colors = themeColors(canvas, this.settings.appliedTheme());
       drawGraph(ctx, rows, {
         width,
         height,
@@ -190,8 +193,8 @@ export class GraphView {
         head: this.repo().head,
         selected: this.store.selectedCommit(),
         wip: this.wip(),
-        palette: lanePalette(canvas),
-        background: surfaceColor(canvas),
+        palette: colors.palette,
+        background: colors.surface,
       });
     });
 
@@ -292,22 +295,21 @@ export class GraphView {
   }
 }
 
-let cachedSurface: string | undefined;
+/** Cores do canvas lidas dos tokens CSS, guardadas por tema. */
+const colorCache = new Map<string, { surface: string; palette: string[] }>();
 
-function surfaceColor(el: Element): string {
-  cachedSurface ??= getComputedStyle(el).getPropertyValue('--surface').trim() || '#0e1218';
-  return cachedSurface;
-}
-
-let cachedPalette: string[] | undefined;
-
-/** Cores das lanes, lidas dos tokens CSS `--lane-0` a `--lane-7`. */
-function lanePalette(el: Element): string[] {
-  if (cachedPalette) return cachedPalette;
-  const style = getComputedStyle(el);
-  cachedPalette = Array.from(
-    { length: 8 },
-    (_, i) => style.getPropertyValue(`--lane-${i}`).trim() || '#888',
-  );
-  return cachedPalette;
+function themeColors(el: Element, theme: string): { surface: string; palette: string[] } {
+  let colors = colorCache.get(theme);
+  if (!colors) {
+    const style = getComputedStyle(el);
+    colors = {
+      surface: style.getPropertyValue('--surface').trim() || '#0e1218',
+      palette: Array.from(
+        { length: 8 },
+        (_, i) => style.getPropertyValue(`--lane-${i}`).trim() || '#888',
+      ),
+    };
+    colorCache.set(theme, colors);
+  }
+  return colors;
 }

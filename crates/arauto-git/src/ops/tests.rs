@@ -439,7 +439,7 @@ async fn push_fetch_pull_against_local_remote() {
     commit_file(&git, &other, "b.txt", "2\n", "do outro").await;
     git.write(&other, &["push", "-q"]).await.unwrap();
 
-    job(|g, p, c| Box::pin(async move { fetch(&g, &p, &c).await }))
+    job(|g, p, c| Box::pin(async move { fetch(&g, &p, true, &c).await }))
         .await
         .unwrap()
         .unwrap();
