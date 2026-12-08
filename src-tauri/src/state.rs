@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use arauto_core::{AppError, ErrorCode, JobQueue};
+use arauto_git::undo::UndoHistory;
 use arauto_git::{GitCli, MIN_GIT_VERSION};
 use arauto_repo::RepoSession;
 use serde::Serialize;
@@ -87,6 +89,9 @@ pub struct AppState {
     pub jobs: JobQueue,
     pub(crate) repos: Mutex<HashMap<u32, OpenRepo>>,
     next_repo_id: AtomicU32,
+    /// Desfazer/refazer por pasta do repositório; sobrevive a fechar e
+    /// reabrir a aba durante a sessão.
+    pub(crate) undo: Mutex<HashMap<PathBuf, UndoHistory>>,
 }
 
 impl AppState {
@@ -96,6 +101,7 @@ impl AppState {
             jobs,
             repos: Mutex::default(),
             next_repo_id: AtomicU32::new(1),
+            undo: Mutex::default(),
         }
     }
 

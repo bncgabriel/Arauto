@@ -19,6 +19,7 @@ use arauto_git::history::{self, Blame, FileCommit};
 use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
+use arauto_git::undo::{self, UndoHistory, UndoState};
 use arauto_repo::RepoSession;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -43,6 +44,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         repo_refresh,
         repo_init,
         repo_clone,
+        undo_state,
+        undo,
+        redo,
         job_cancel,
         graph_window,
         graph_search,
@@ -512,10 +516,35 @@ where
     let path = state.session(repo)?.path().to_owned();
     let git = state.git()?;
     let key = path.display().to_string();
-    let (_, handle) = state
-        .jobs
-        .submit(key, JobKind::Write, label, move |ctx| f(git, path, ctx));
-    let result = handle.await.map_err(internal)?;
+    let (_, handle) = state.jobs.submit(key, JobKind::Write, label, {
+        let path = path.clone();
+        move |ctx| async move {
+            // Antes e depois dentro do job, na mesma fila das outras escritas.
+            let before = undo::snapshot(&git, &path).await.ok();
+            let pending = match refs::git_dir(&git, &path).await {
+                Ok(dir) => refs::pending_op(&dir).is_some(),
+                Err(_) => false,
+            };
+            let result = f(git.clone(), path.clone(), ctx).await;
+            let after = undo::snapshot(&git, &path).await.ok();
+            Ok::<_, AppError>((result, before, after, pending))
+        }
+    });
+    let (result, before, after, pending) = handle.await.map_err(internal)??;
+    if let (Some(before), Some(after)) = (before, after) {
+        state.undo.lock().unwrap().entry(path).or_default().record(
+            label,
+            undo::mode_for(label),
+            before,
+            after,
+            pending,
+        );
+    }
+    refresh_and_notify(app, state, repo).await;
+    result
+}
+
+async fn refresh_and_notify(app: &AppHandle, state: &AppState, repo: u32) {
     match repo_refresh_inner(state, repo).await {
         Ok(()) => {
             let _ = app.emit(
@@ -529,7 +558,91 @@ where
         }
         Err(e) => tracing::warn!(error = %e, "falha ao atualizar o grafo"),
     }
-    result
+}
+
+/// O que dá para desfazer e refazer no repositório.
+#[tauri::command]
+fn undo_state(state: State<'_, AppState>, repo: u32) -> Result<UndoState> {
+    undo_state_of(&state, repo)
+}
+
+fn undo_state_of(state: &AppState, repo: u32) -> Result<UndoState> {
+    let path = state.session(repo)?.path().to_owned();
+    Ok(state
+        .undo
+        .lock()
+        .unwrap()
+        .get(&path)
+        .map(UndoHistory::state)
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+async fn undo(app: AppHandle, state: State<'_, AppState>, repo: u32) -> Result<UndoState> {
+    undo_step(&app, &state, repo, false).await
+}
+
+#[tauri::command]
+async fn redo(app: AppHandle, state: State<'_, AppState>, repo: u32) -> Result<UndoState> {
+    undo_step(&app, &state, repo, true).await
+}
+
+/// Aplica o topo da pilha (desfazer ou refazer) pela fila de jobs, sem gravar
+/// a própria volta como operação nova.
+async fn undo_step(app: &AppHandle, state: &AppState, repo: u32, redo: bool) -> Result<UndoState> {
+    let path = state.session(repo)?.path().to_owned();
+    let git = state.git()?;
+    let entry = state
+        .undo
+        .lock()
+        .unwrap()
+        .get(&path)
+        .and_then(|h| h.peek(redo).cloned())
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Internal,
+                if redo {
+                    "Nada para refazer"
+                } else {
+                    "Nada para desfazer"
+                },
+            )
+        })?;
+    let (from, to) = if redo {
+        (entry.before.clone(), entry.after.clone())
+    } else {
+        (entry.after.clone(), entry.before.clone())
+    };
+    let label = format!(
+        "{} {}",
+        if redo { "Refazer" } else { "Desfazer" },
+        entry.label.to_lowercase()
+    );
+    let (_, handle) = state
+        .jobs
+        .submit(path.display().to_string(), JobKind::Write, label, {
+            let path = path.clone();
+            move |_ctx| async move {
+                let result = undo::restore(&git, &path, &from, &to, entry.mode).await;
+                // Falhou porque o repositório mudou por fora: o histórico não vale mais.
+                let diverged = result.is_err()
+                    && undo::snapshot(&git, &path).await.ok().as_ref() != Some(&from);
+                Ok::<_, AppError>((result, diverged))
+            }
+        });
+    let (result, diverged) = handle.await.map_err(internal)??;
+    {
+        let mut all = state.undo.lock().unwrap();
+        let history = all.entry(path).or_default();
+        if result.is_ok() {
+            history.shift(redo);
+        } else if diverged {
+            history.clear();
+        }
+    }
+    refresh_and_notify(app, state, repo).await;
+    result?;
+    undo_state_of(state, repo)
 }
 
 async fn repo_refresh_inner(state: &AppState, repo: u32) -> Result<()> {
@@ -581,9 +694,9 @@ write_cmd!(apply_lines, "Aplicar linhas", (path: String, index: u32, header: Str
     let lines: Vec<usize> = lines.into_iter().map(|l| l as usize).collect();
     diff::apply_lines(&git, &root, &path, index as usize, &header, &lines, action).await
 });
-write_cmd!(checkout, "Checkout", (branch: String), |git, root| ops::checkout(&git, &root, &branch));
-write_cmd!(checkout_remote, "Checkout", (branch: String), |git, root| ops::checkout_remote(&git, &root, &branch));
-write_cmd!(checkout_detached, "Checkout", (rev: String), |git, root| ops::checkout_detached(&git, &root, &rev));
+write_cmd!(checkout, "Trocar de branch", (branch: String), |git, root| ops::checkout(&git, &root, &branch));
+write_cmd!(checkout_remote, "Trocar de branch", (branch: String), |git, root| ops::checkout_remote(&git, &root, &branch));
+write_cmd!(checkout_detached, "Trocar de branch", (rev: String), |git, root| ops::checkout_detached(&git, &root, &rev));
 write_cmd!(create_branch, "Criar branch", (name: String, start: String, switch: bool),
     |git, root| ops::create_branch(&git, &root, &name, &start, switch));
 write_cmd!(rename_branch, "Renomear branch", (old: String, new: String),
