@@ -488,6 +488,54 @@ async fn paths_are_literal_not_globs() {
 }
 
 #[tokio::test]
+async fn clone_picks_branch_and_cleans_up_on_failure() {
+    let (d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1\n", "um").await;
+    git.write(&p, &["branch", "outra"]).await.unwrap();
+    let url = format!("file://{}", p.display());
+
+    let dest = d.path().join("com-branch");
+    let (git2, dest2, url2) = (git.clone(), dest.clone(), url.clone());
+    let opts = CloneOptions {
+        branch: Some("outra".into()),
+        ..CloneOptions::default()
+    };
+    JobQueue::new()
+        .submit("x", JobKind::Write, "clone", move |c| async move {
+            clone(&git2, &url2, &dest2, opts, &c).await
+        })
+        .1
+        .await
+        .unwrap()
+        .unwrap();
+    let head = git
+        .read(&dest, &["symbolic-ref", "--short", "HEAD"])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_owned();
+    assert_eq!(head, "outra");
+
+    // Branch que não existe: o clone falha e a pasta nova some.
+    let dest = d.path().join("falhou");
+    let (git2, dest2) = (git.clone(), dest.clone());
+    let opts = CloneOptions {
+        branch: Some("nao-existe".into()),
+        ..CloneOptions::default()
+    };
+    let result = JobQueue::new()
+        .submit("x", JobKind::Write, "clone", move |c| async move {
+            clone(&git2, &url, &dest2, opts, &c).await
+        })
+        .1
+        .await
+        .unwrap();
+    assert!(result.is_err());
+    assert!(!dest.exists());
+}
+
+#[tokio::test]
 async fn shallow_clone_brings_only_the_last_commit() {
     let (d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "1\n", "um").await;

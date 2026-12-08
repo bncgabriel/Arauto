@@ -760,12 +760,14 @@ pub async fn delete_remote_branch(
 }
 
 /// Opções do clone.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct CloneOptions {
     /// Clona também os submódulos (`--recurse-submodules`).
     pub submodules: bool,
     /// Só o último commit (`--depth 1`).
     pub shallow: bool,
+    /// Branch a deixar ativa (`--branch`); sem ela, a padrão do remoto.
+    pub branch: Option<String>,
 }
 
 pub async fn clone(
@@ -779,7 +781,9 @@ pub async fn clone(
         .parent()
         .ok_or_else(|| AppError::new(ErrorCode::Io, "destino inválido"))?;
     std::fs::create_dir_all(parent)?;
-    let dest = dest.to_string_lossy();
+    // Se a pasta não existia, um clone cancelado ou com erro não a deixa pela metade.
+    let existed = dest.exists();
+    let target = dest.to_string_lossy();
     let mut args = vec!["clone", "--progress"];
     if opts.submodules {
         args.push("--recurse-submodules");
@@ -787,8 +791,15 @@ pub async fn clone(
     if opts.shallow {
         args.extend(["--depth", "1"]);
     }
-    args.extend(["--", arg(url)?, &dest]);
-    git.run_job(parent, &args, ctx).await.map(drop)
+    if let Some(branch) = opts.branch.as_deref() {
+        args.extend(["--branch", arg(branch)?]);
+    }
+    args.extend(["--", arg(url)?, &target]);
+    let result = git.run_job(parent, &args, ctx).await.map(drop);
+    if result.is_err() && !existed && dest.exists() {
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    result
 }
 
 pub async fn init(git: &GitCli, path: &Path) -> Result<(), AppError> {

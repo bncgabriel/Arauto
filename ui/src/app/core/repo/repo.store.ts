@@ -149,6 +149,8 @@ export class RepoStore {
     } catch (e) {
       if (e instanceof IpcError) {
         const { message, action: hint, code } = e.error;
+        // Cancelado pela própria pessoa: não é erro para mostrar.
+        if (code === 'cancelled') return undefined;
         this.error.set(hint ? `${message}\n${hint}` : message);
         this.errorCode.set(code);
       } else {
@@ -172,7 +174,7 @@ export class RepoStore {
   async clone(
     url: string,
     dest: string,
-    opts: { submodules?: boolean; shallow?: boolean } = {},
+    opts: { submodules?: boolean; shallow?: boolean; branch?: string } = {},
   ): Promise<boolean> {
     await this.adopt(() => this.ipc.call('repo_clone', { url, dest, ...opts }));
     return !this.error();

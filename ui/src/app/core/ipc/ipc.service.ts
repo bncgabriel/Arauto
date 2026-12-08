@@ -58,8 +58,15 @@ interface Commands {
   repo_close: { args: R; result: void };
   repo_refresh: { args: R; result: RepoSummary };
   repo_init: { args: { path: string }; result: RepoSummary };
+  job_cancel: { args: { id: number }; result: boolean };
   repo_clone: {
-    args: { url: string; dest: string; submodules?: boolean; shallow?: boolean };
+    args: {
+      url: string;
+      dest: string;
+      submodules?: boolean;
+      shallow?: boolean;
+      branch?: string;
+    };
     result: RepoSummary;
   };
   /** Bytes no formato de `arauto_repo::wire`; decodificar com `decodeWindow`. */
