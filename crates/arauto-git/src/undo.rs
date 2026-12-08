@@ -231,13 +231,14 @@ pub async fn restore(
                 let old = from.refs.get(b).map_or("", String::as_str);
                 git.write(repo, &["update-ref", b, sha, old]).await?;
             }
-            let short = b.strip_prefix("refs/heads/").unwrap_or(b);
+            let short = crate::ops::arg(b.strip_prefix("refs/heads/").unwrap_or(b))?;
             git.write(repo, &["switch", "-q", "--no-guess", short])
                 .await?;
             done.push(b);
         }
         (_, Head::Detached(sha)) => {
             if from.head_commit() != Some(sha) || matches!(from.head, Head::Branch(_)) {
+                let sha = crate::ops::arg(sha)?;
                 git.write(repo, &["switch", "-q", "--detach", sha]).await?;
             }
         }

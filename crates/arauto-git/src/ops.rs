@@ -12,7 +12,7 @@ use crate::refs::PendingOp;
 use crate::{GitCli, RunOpts};
 
 /// Nomes e revisões vindos da interface nunca podem virar opções do git.
-fn arg(value: &str) -> Result<&str, AppError> {
+pub(crate) fn arg(value: &str) -> Result<&str, AppError> {
     if value.is_empty() || value.starts_with('-') || value.contains('\0') {
         return Err(AppError::new(
             ErrorCode::Internal,
