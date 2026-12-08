@@ -16,13 +16,20 @@
 .welcome {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
 }
 
 h1 {
   margin: 0;
-  font-size: 26px;
-  font-weight: 600;
+  line-height: 0;
+}
+
+.logo {
+  display: block;
+  height: 150px;
+  width: auto;
 }
 
 .cards {

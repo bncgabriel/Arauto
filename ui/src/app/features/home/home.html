@@ -1,11 +1,13 @@
 <div class="page">
   <header class="welcome">
-    <h1>Bem-vindo ao Arauto</h1>
+    <h1><img class="logo" src="arauto-logo.svg" alt="Arauto for Git · Your code, in motion." /></h1>
     @if (info(); as i) {
       @if (i.git_version) {
         <span class="muted">
-          Git {{ i.git_version }} encontrado{{ i.git_path ? ' em ' + i.git_path : '' }} · tudo
-          pronto para começar
+          Bem-vindo ao Arauto · Git {{ i.git_version }} encontrado{{
+            i.git_path ? ' em ' + i.git_path : ''
+          }}
+          · tudo pronto para começar
         </span>
       } @else if (i.git_error) {
         <span class="danger-text">{{ i.git_error.message }}</span>
