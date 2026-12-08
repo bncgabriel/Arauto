@@ -29,6 +29,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ts-rs.workspace = true
+base64 = "0.22"
 
 # Cofre de senhas do sistema para os tokens das contas.
 [target.'cfg(target_os = "linux")'.dependencies]

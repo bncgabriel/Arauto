@@ -5,6 +5,7 @@
 mod actions;
 mod device;
 mod github;
+pub mod net;
 mod remote;
 mod types;
 

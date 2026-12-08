@@ -173,12 +173,25 @@ impl GitCli {
         ctx: &JobContext,
     ) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
+        let net = arauto_core::net::net();
+        let mut overrides = Vec::new();
         if let Some(helper) = &self.credential_helper {
             // Configuração de linha de comando é acrescentada à lista de
             // ajudantes, não a substitui.
-            cmd.env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", "credential.helper")
-                .env("GIT_CONFIG_VALUE_0", helper);
+            overrides.push(("credential.helper".to_owned(), helper.clone()));
+        }
+        // Proxy, certificados e tempo limite das configurações do app.
+        overrides.extend(net.git_overrides());
+        cmd.env("GIT_CONFIG_COUNT", overrides.len().to_string());
+        for (i, (k, v)) in overrides.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
+                .env(format!("GIT_CONFIG_VALUE_{i}"), v);
+        }
+        for (k, v) in net.git_env() {
+            match v {
+                Some(v) => cmd.env(k, v),
+                None => cmd.env_remove(k),
+            };
         }
         cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())

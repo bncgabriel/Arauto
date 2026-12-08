@@ -20,6 +20,7 @@ import { AutoFetch } from './core/repo/auto-fetch';
 import { RepoStore } from './core/repo/repo.store';
 import { undoLabel } from './core/repo/undo-label';
 import { DialogHost } from './core/ui/dialog-host/dialog-host';
+import { NetworkSettings } from './core/settings/network';
 import { SettingsStore } from './core/settings/settings.store';
 import { DialogService } from './core/ui/dialog.service';
 import { laneFor } from './core/ui/format';
@@ -107,6 +108,7 @@ export class App {
   protected readonly accounts = inject(AccountsStore);
   protected readonly settings = inject(SettingsStore);
   private readonly autoFetch = inject(AutoFetch);
+  private readonly network = inject(NetworkSettings);
 
   protected readonly inTauri = this.ipc.available;
   protected readonly info = resource({

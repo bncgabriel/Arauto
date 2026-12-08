@@ -1,7 +1,5 @@
 //! Cliente da API REST do GitHub.
 
-use std::time::Duration;
-
 use arauto_core::{AppError, ErrorCode};
 use reqwest::{Method, StatusCode, header};
 use serde::de::DeserializeOwned;
@@ -400,12 +398,7 @@ impl GitHub {
                 "Token vazio ou com caracteres inválidos",
             ));
         }
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("Arauto/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| AppError::new(ErrorCode::Network, format!("Cliente HTTP: {e}")))?;
+        let http = crate::net::http_client()?;
         Ok(Self {
             http,
             api: api.trim_end_matches('/').to_owned(),

@@ -3,6 +3,7 @@
 
 mod commands;
 mod credential;
+mod network;
 mod secrets;
 mod state;
 mod watcher;

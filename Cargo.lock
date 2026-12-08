@@ -72,6 +72,7 @@ dependencies = [
  "arauto-forge",
  "arauto-git",
  "arauto-repo",
+ "base64 0.22.1",
  "keyring",
  "notify",
  "serde",
