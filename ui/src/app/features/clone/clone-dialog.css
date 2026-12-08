@@ -114,7 +114,111 @@
   color: var(--accent-soft);
 }
 
-.progress {
-  margin-right: auto;
+.recognized {
+  color: var(--success);
   font-size: 12px;
+}
+
+.hint,
+.small {
+  font-size: 12px;
+}
+
+.cloning {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.cloning-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cloning p {
+  margin: 0;
+}
+
+.bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+
+.bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.phases {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phases li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.phases li.done {
+  color: var(--text);
+}
+
+.phases li.current {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 10px;
+}
+
+.done .mark {
+  border: 0;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.current .mark {
+  border-color: var(--accent);
+  border-top-color: transparent;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .current .mark {
+    animation: none;
+  }
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
 }

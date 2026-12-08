@@ -9,6 +9,7 @@
       type="button"
       role="tab"
       [attr.aria-selected]="tab() === 'accounts'"
+      [disabled]="working()"
       (click)="tab.set('accounts')"
     >
       Das minhas contas
@@ -17,6 +18,7 @@
       type="button"
       role="tab"
       [attr.aria-selected]="tab() === 'url'"
+      [disabled]="working()"
       (click)="tab.set('url')"
     >
       Por URL
@@ -81,69 +83,121 @@
       }
     } @else {
       <label class="field">
-        URL do repositório
+        Endereço
         <input
           type="text"
-          placeholder="https://github.com/usuario/projeto.git ou git@…"
+          placeholder="https://github.com/dono/repo, git@host:dono/repo ou dono/repo"
           [value]="url()"
+          [disabled]="working()"
           (input)="url.set($any($event.target).value); customDest.set(undefined)"
           (keydown.enter)="clone()"
         />
       </label>
+      @if (recognized(); as r) {
+        <span class="recognized">Reconhecido: {{ r }}</span>
+      }
+      <span class="hint muted"
+        >Aceita link do navegador, https://, git@host:dono/repo ou só dono/repo</span
+      >
     }
 
-    <label class="field">
-      Pasta de destino
-      <span class="row">
-        <input
-          class="mono"
-          type="text"
-          [value]="dest()"
-          (input)="customDest.set($any($event.target).value)"
-        />
-        <button type="button" class="pick" (click)="choose()">Escolher…</button>
-      </span>
-    </label>
+    @if (working()) {
+      <section class="cloning" aria-live="polite">
+        <div class="cloning-head">
+          <span
+            >Clonando em <span class="mono">{{ running() }}</span></span
+          >
+          <strong>{{ percent() }}%</strong>
+        </div>
+        <div
+          class="bar"
+          role="progressbar"
+          aria-label="Progresso do clone"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          [attr.aria-valuenow]="percent()"
+        >
+          <div [style.width.%]="percent()"></div>
+        </div>
+        <ul class="phases">
+          @for (ph of phases(); track ph.label) {
+            <li [class]="ph.state">
+              <span class="mark" aria-hidden="true">{{ ph.state === 'done' ? '✓' : '' }}</span>
+              <span class="grow">{{ ph.label }}</span>
+              @if (ph.percent !== undefined) {
+                <span class="muted">{{ ph.percent }}%</span>
+              }
+            </li>
+          }
+        </ul>
+        @if (stats(); as st) {
+          <span class="muted small">{{ st }}</span>
+        }
+        <p class="muted small">
+          Pode fechar esta janela e continuar usando o app. O repositório abre numa nova aba quando
+          terminar.
+        </p>
+      </section>
+    } @else {
+      <label class="field">
+        Pasta de destino
+        <span class="row">
+          <input
+            class="mono"
+            type="text"
+            [value]="dest()"
+            (input)="customDest.set($any($event.target).value)"
+          />
+          <button type="button" class="pick" (click)="choose()">Escolher…</button>
+        </span>
+      </label>
 
-    <div class="options">
-      <label class="check"
-        ><input
-          type="checkbox"
-          [checked]="submodules()"
-          (change)="submodules.set($any($event.target).checked)"
-        />Incluir submódulos</label
-      >
-      <label class="check"
-        ><input
-          type="checkbox"
-          [checked]="shallow()"
-          (change)="shallow.set($any($event.target).checked)"
-        />Clone raso (só o último commit)</label
-      >
-    </div>
+      <div class="options">
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="submodules()"
+            (change)="submodules.set($any($event.target).checked)"
+          />Incluir submódulos</label
+        >
+        <label class="check"
+          ><input
+            type="checkbox"
+            [checked]="shallow()"
+            (change)="shallow.set($any($event.target).checked)"
+          />Clone raso (só o último commit)</label
+        >
+      </div>
 
-    @if (tab() === 'accounts' && accounts.github()) {
-      <span class="protocol">
-        Protocolo: {{ ssh() ? 'SSH, com a sua chave' : 'HTTPS com o token da conta' }} ·
-        <button type="button" class="link" (click)="ssh.set(!ssh())">
-          {{ ssh() ? 'usar HTTPS' : 'usar SSH' }}
-        </button>
-      </span>
+      @if (tab() === 'accounts' && accounts.github()) {
+        <span class="protocol">
+          Protocolo: {{ ssh() ? 'SSH, com a sua chave' : 'HTTPS com o token da conta' }} ·
+          <button type="button" class="link" (click)="ssh.set(!ssh())">
+            {{ ssh() ? 'usar HTTPS' : 'usar SSH' }}
+          </button>
+        </span>
+      }
     }
   </div>
 
   <div class="modal-foot">
     @if (working()) {
-      <span class="progress muted">Clonando… o progresso aparece na barra de status.</span>
+      <button type="button" class="danger" [disabled]="!job()" (click)="cancel()">
+        Cancelar clone
+      </button>
+      <button type="button" class="primary" (click)="closed.emit()">
+        Continuar em segundo plano
+      </button>
+    } @else {
+      <button type="button" (click)="closed.emit()">Cancelar</button>
+      <button
+        type="button"
+        class="primary"
+        [disabled]="!source() || !dest().trim()"
+        (click)="clone()"
+      >
+        Clonar
+      </button>
     }
-    <button type="button" (click)="closed.emit()">Cancelar</button>
-    <button
-      type="button"
-      class="primary"
-      [disabled]="!source() || !dest().trim() || working()"
-      (click)="clone()"
-    >
-      Clonar
-    </button>
   </div>
 </div>

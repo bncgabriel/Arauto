@@ -6,7 +6,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arauto_core::{AppError, ErrorCode, JobContext, JobKind};
+use arauto_core::{AppError, ErrorCode, JobContext, JobId, JobKind};
 use arauto_forge::{
     AccountRepo, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo,
     GITHUB_CLIENT_ID, GITHUB_SCOPES, GitHub, Issue, IssueOptions, IssueState, JobLog, Label,
@@ -43,6 +43,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         repo_refresh,
         repo_init,
         repo_clone,
+        job_cancel,
         graph_window,
         graph_search,
         graph_index_of,
@@ -250,6 +251,7 @@ async fn repo_clone(
     dest: String,
     submodules: Option<bool>,
     shallow: Option<bool>,
+    branch: Option<String>,
 ) -> Result<RepoSummary> {
     let git = state.git()?;
     let target = user_path(&dest);
@@ -257,6 +259,7 @@ async fn repo_clone(
     let opts = ops::CloneOptions {
         submodules: submodules.unwrap_or(false),
         shallow: shallow.unwrap_or(false),
+        branch: branch.filter(|b| !b.trim().is_empty()),
     };
     let (_, handle) = state.jobs.submit(
         dest,
@@ -267,6 +270,12 @@ async fn repo_clone(
     handle.await.map_err(internal)??;
     let session = load_session(target, None).await?;
     register(&app, &state, session).await
+}
+
+/// Pede o cancelamento de uma operação da fila (ex.: um clone demorado).
+#[tauri::command]
+fn job_cancel(state: State<'_, AppState>, id: u64) -> bool {
+    state.jobs.cancel(JobId(id))
 }
 
 // --- Grafo ---
