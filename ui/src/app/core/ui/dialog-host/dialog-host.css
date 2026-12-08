@@ -14,9 +14,9 @@
   transform: translateX(-50%);
   box-sizing: border-box;
   padding: 20px;
-  border: 1px solid #2c3442;
+  border: 1px solid var(--dialog-border);
   border-radius: 14px;
-  background: #141921;
+  background: var(--dialog-bg);
   box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
 }
 

@@ -18,6 +18,7 @@ import type { AccountRepo } from '../../core/ipc/bindings/AccountRepo';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { JobsStore } from '../../core/jobs/jobs.store';
 import { RepoStore } from '../../core/repo/repo.store';
+import { SettingsStore } from '../../core/settings/settings.store';
 import { laneFor, relativeTime } from '../../core/ui/format';
 import { ProviderBadge } from '../../core/ui/provider';
 import {
@@ -28,8 +29,6 @@ import {
   parseCloneInput,
   parseCloneProgress,
 } from './clone-url';
-
-const BASE_KEY = 'arauto.cloneBase';
 
 const VISIBILITY: Record<string, string> = {
   public: 'público',
@@ -88,7 +87,8 @@ export class CloneDialog {
   protected readonly picked = signal<AccountRepo | undefined>(undefined);
   protected readonly url = signal('');
   protected readonly ssh = signal(false);
-  protected readonly base = signal(localStorage.getItem(BASE_KEY) || '~');
+  private readonly settings = inject(SettingsStore);
+  protected readonly base = signal(this.settings.value().cloneDir || '~');
   /** Pasta digitada à mão; senão segue o repositório escolhido. */
   protected readonly customDest = signal<string | undefined>(undefined);
   protected readonly submodules = signal(true);
@@ -222,7 +222,7 @@ export class CloneDialog {
     const dir = await openDialog({ directory: true, title: 'Pasta onde criar o clone' });
     if (typeof dir !== 'string') return;
     this.base.set(dir);
-    localStorage.setItem(BASE_KEY, dir);
+    this.settings.update({ cloneDir: dir });
     this.customDest.set(undefined);
   }
 

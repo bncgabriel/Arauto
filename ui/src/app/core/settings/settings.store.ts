@@ -1,4 +1,6 @@
-import { Injectable, effect, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
+
+import { setDateStyle } from '../ui/format';
 
 const KEY = 'arauto.settings';
 
@@ -15,9 +17,41 @@ export interface BranchRules {
   limit60: boolean;
 }
 
+export type Theme = 'dark' | 'light' | 'system';
+export type Density = 'comfortable' | 'compact';
+export type DateStyle = 'relative' | 'absolute';
+export type CodeFont = 'jetbrains' | 'system';
+
+/** Cores de destaque oferecidas (a primeira é a padrão). */
+export const ACCENTS: [string, string][] = [
+  ['#2f6fe4', 'Azul'],
+  ['#7c5cff', 'Violeta'],
+  ['#1f9d6b', 'Verde'],
+  ['#d9822b', 'Laranja'],
+  ['#d6407a', 'Rosa'],
+];
+
 export interface Settings {
   /** Reabrir as abas da última sessão ao iniciar. */
   reopenTabs: boolean;
+  /** Pasta onde os clones são criados ('' = pasta pessoal). */
+  cloneDir: string;
+  /** Fetch periódico do repositório aberto. */
+  autoFetch: boolean;
+  fetchMinutes: number;
+  /** Apagar no fetch as branches remotas que sumiram do servidor. */
+  prune: boolean;
+  /** Aviso do sistema quando um pipeline termina. */
+  notifyPipelines: boolean;
+  /** Só dos pipelines marcados para acompanhar (os seus, por padrão). */
+  notifyOnlyWatched: boolean;
+  theme: Theme;
+  accent: string;
+  density: Density;
+  codeFont: CodeFont;
+  /** Tamanho da fonte do código, em px. */
+  codeSize: number;
+  dateStyle: DateStyle;
   patterns: BranchPattern[];
   /** Tipo usado quando nenhum é escolhido. */
   defaultType: string;
@@ -28,6 +62,18 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   reopenTabs: true,
+  cloneDir: '',
+  autoFetch: true,
+  fetchMinutes: 5,
+  prune: true,
+  notifyPipelines: true,
+  notifyOnlyWatched: true,
+  theme: 'dark',
+  accent: ACCENTS[0][0],
+  density: 'comfortable',
+  codeFont: 'jetbrains',
+  codeSize: 13,
+  dateStyle: 'relative',
   patterns: [
     { type: 'feature', pattern: 'feature/{PROJETO}-{ISSUE}' },
     { type: 'fix', pattern: 'fix/{PROJETO}-{ISSUE}' },
@@ -96,8 +142,37 @@ export function applyPattern(pattern: string, vars: PatternVars, rules: BranchRu
 export class SettingsStore {
   readonly value = signal<Settings>(load());
 
+  /** O sistema está no tema escuro (para o tema "Seguir o sistema"). */
+  private readonly media =
+    typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined;
+  private readonly systemDark = signal(this.media?.matches ?? true);
+
+  /** Tema em uso, já resolvido. */
+  readonly appliedTheme = computed<'dark' | 'light'>(() => {
+    const t = this.value().theme;
+    return t === 'system' ? (this.systemDark() ? 'dark' : 'light') : t;
+  });
+
   constructor() {
     effect(() => localStorage.setItem(KEY, JSON.stringify(this.value())));
+
+    const media = this.media;
+    const onChange = (e: MediaQueryListEvent) => this.systemDark.set(e.matches);
+    media?.addEventListener('change', onChange);
+    inject(DestroyRef).onDestroy(() => media?.removeEventListener('change', onChange));
+
+    // Aparência: atributos e variáveis no <html>, lidos pelo styles.css.
+    effect(() => {
+      const s = this.value();
+      const root = document.documentElement;
+      root.dataset['theme'] = this.appliedTheme();
+      root.dataset['density'] = s.density;
+      root.style.setProperty('--accent', s.accent);
+      root.style.setProperty('--code-size', `${s.codeSize}px`);
+      if (s.codeFont === 'system') root.style.setProperty('--font-mono', 'ui-monospace, monospace');
+      else root.style.removeProperty('--font-mono');
+      setDateStyle(s.dateStyle);
+    });
   }
 
   update(change: Partial<Settings>): void {
@@ -118,6 +193,20 @@ export class SettingsStore {
 }
 
 function load(): Settings {
+  const s = loadRaw();
+  s.fetchMinutes = clamp(Math.round(Number(s.fetchMinutes) || 5), 1, 120);
+  s.codeSize = clamp(Math.round(Number(s.codeSize) || 13), 10, 18);
+  if (!/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULT_SETTINGS.accent;
+  // Pasta escolhida antes no diálogo de clone, quando ainda não era configuração.
+  s.cloneDir ||= localStorage.getItem('arauto.cloneBase') ?? '';
+  return s;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+function loadRaw(): Settings {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
     if (raw && typeof raw === 'object') {

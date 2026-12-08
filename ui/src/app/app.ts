@@ -16,6 +16,7 @@ import { IpcService } from './core/ipc/ipc.service';
 import { AccountsStore } from './core/forge/accounts.store';
 import { AvatarCache, initials } from './core/graph/avatars';
 import { JobsStore } from './core/jobs/jobs.store';
+import { AutoFetch } from './core/repo/auto-fetch';
 import { RepoStore } from './core/repo/repo.store';
 import { undoLabel } from './core/repo/undo-label';
 import { DialogHost } from './core/ui/dialog-host/dialog-host';
@@ -105,6 +106,7 @@ export class App {
   protected readonly avatars = inject(AvatarCache);
   protected readonly accounts = inject(AccountsStore);
   protected readonly settings = inject(SettingsStore);
+  private readonly autoFetch = inject(AutoFetch);
 
   protected readonly inTauri = this.ipc.available;
   protected readonly info = resource({
@@ -419,7 +421,8 @@ export class App {
   }
 
   protected fetch(): void {
-    void this.withAuthRetry(() => this.ipc.call('fetch', { repo: this.repoId() }));
+    const prune = this.settings.value().prune;
+    void this.withAuthRetry(() => this.ipc.call('fetch', { repo: this.repoId(), prune }));
   }
 
   protected pull(): void {

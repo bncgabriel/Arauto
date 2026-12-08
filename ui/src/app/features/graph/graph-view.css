@@ -185,7 +185,7 @@
 
 .ref.tag {
   border-radius: 4px;
-  background: #232a35;
+  background: var(--tag-bg);
   color: var(--text-soft);
 }
 
@@ -203,7 +203,7 @@
 .head-tag {
   flex: none;
   padding: 0 5px;
-  border: 1px solid #3a5d99;
+  border: 1px solid var(--accent-border);
   border-radius: 4px;
   color: var(--accent-soft);
   font-size: 11px;

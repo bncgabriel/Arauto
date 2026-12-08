@@ -51,7 +51,7 @@ h1 {
 }
 
 .card:hover:not(:disabled) {
-  border-color: #3a5d99;
+  border-color: var(--accent-border);
   background: var(--surface-raised);
 }
 
@@ -98,7 +98,7 @@ kbd {
 }
 
 .recent-row:hover {
-  background: #121720;
+  background: var(--surface-sunken);
 }
 
 .recent-open {
@@ -178,9 +178,9 @@ kbd {
   flex-direction: column;
   gap: 10px;
   padding: 20px;
-  border: 1px solid #1f2631;
+  border: 1px solid var(--border-soft);
   border-radius: 12px;
-  background: #121720;
+  background: var(--surface-sunken);
 }
 
 .connect h2 {

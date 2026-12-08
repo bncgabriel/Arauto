@@ -681,8 +681,15 @@ pub async fn ignore(repo: &Path, pattern: &str) -> Result<(), AppError> {
 
 // --- Rede: rodam como job, com progresso. ---
 
-pub async fn fetch(git: &GitCli, repo: &Path, ctx: &JobContext) -> Result<(), AppError> {
-    git.run_job(repo, &["fetch", "--all", "--prune", "--progress"], ctx)
+/// `prune`: apaga as branches remotas que sumiram do servidor.
+pub async fn fetch(
+    git: &GitCli,
+    repo: &Path,
+    prune: bool,
+    ctx: &JobContext,
+) -> Result<(), AppError> {
+    let prune = if prune { "--prune" } else { "--no-prune" };
+    git.run_job(repo, &["fetch", "--all", prune, "--progress"], ctx)
         .await
         .map(drop)
 }

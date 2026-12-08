@@ -718,8 +718,11 @@ write_cmd!(create_tag, "Criar tag", (name: String, rev: String, message: String)
     |git, root| ops::create_tag(&git, &root, &name, &rev, &message));
 write_cmd!(delete_tag, "Apagar tag", (name: String), |git, root| ops::delete_tag(&git, &root, &name));
 
-net_cmd!(fetch, "Fetch", (), |git, root, ctx| ops::fetch(
-    &git, &root, &ctx
+net_cmd!(fetch, "Fetch", (prune: Option<bool>), |git, root, ctx| ops::fetch(
+    &git,
+    &root,
+    prune.unwrap_or(true),
+    &ctx
 ));
 net_cmd!(fetch_pull, "Baixar pull request", (remote: String, number: u32), |git, root, ctx| async move {
     ops::fetch_pull(&git, &root, &remote, number, &ctx).await.map(drop)

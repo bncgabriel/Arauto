@@ -361,7 +361,7 @@ h2 {
   padding: 8px 0;
   overflow: auto;
   background: var(--chrome);
-  font-size: 12px;
+  font-size: var(--code-size);
   line-height: 1.55;
 }
 

@@ -4,6 +4,7 @@ import type { PipelineJob } from '../ipc/bindings/PipelineJob';
 import type { PipelineRun } from '../ipc/bindings/PipelineRun';
 import { IpcService } from '../ipc/ipc.service';
 import { RepoStore } from '../repo/repo.store';
+import { SettingsStore } from '../settings/settings.store';
 import { notify } from '../ui/notify';
 
 export type RunFilter = 'all' | 'running' | 'failed' | 'mine';
@@ -83,6 +84,7 @@ export function averageDuration(
 export class PipelinesStore {
   private readonly ipc = inject(IpcService);
   private readonly store = inject(RepoStore);
+  private readonly settings = inject(SettingsStore);
 
   readonly filter = signal<RunFilter>('all');
   readonly selected = signal<number | undefined>(undefined);
@@ -193,7 +195,7 @@ export class PipelinesStore {
       untracked(() => {
         for (const run of runs) {
           const before = this.previous.get(run.id);
-          if (before && isActive(before) && !isActive(run.status) && this.isWatched(run)) {
+          if (before && isActive(before) && !isActive(run.status) && this.shouldNotify(run)) {
             const state = stateOf(run);
             const word =
               state === 'success' ? 'passou' : state === 'cancelled' ? 'foi cancelado' : 'falhou';
@@ -213,6 +215,12 @@ export class PipelinesStore {
         this.previous = new Map();
       });
     });
+  }
+
+  /** Avisa conforme as configurações: nenhum, só os acompanhados ou todos. */
+  private shouldNotify(run: PipelineRun): boolean {
+    const s = this.settings.value();
+    return s.notifyPipelines && (!s.notifyOnlyWatched || this.isWatched(run));
   }
 
   isWatched(run: PipelineRun): boolean {
