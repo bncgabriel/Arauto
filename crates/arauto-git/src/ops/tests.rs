@@ -34,7 +34,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
 async fn commit_file(git: &GitCli, p: &Path, file: &str, content: &str, msg: &str) {
     std::fs::write(p.join(file), content).unwrap();
     stage(git, p, &[file.to_owned()]).await.unwrap();
-    commit(git, p, msg, false, None, true).await.unwrap();
+    commit(git, p, msg, false, None, true, None).await.unwrap();
 }
 
 async fn head_subject(git: &GitCli, p: &Path) -> String {
@@ -71,7 +71,9 @@ async fn commit_amend_branch_and_checkout() {
     let (_d, git, p) = setup().await;
     commit_file(&git, &p, "a.txt", "1\n", "primeiro").await;
     assert!(
-        commit(&git, &p, "   ", false, None, true).await.is_err(),
+        commit(&git, &p, "   ", false, None, true, None)
+            .await
+            .is_err(),
         "mensagem vazia"
     );
 
@@ -82,6 +84,7 @@ async fn commit_amend_branch_and_checkout() {
         true,
         Some(false),
         true,
+        None,
     )
     .await
     .unwrap();
@@ -720,12 +723,63 @@ async fn commit_can_skip_hooks() {
     std::fs::write(p.join("a.txt"), "1").unwrap();
     stage(&git, &p, &["a.txt".to_owned()]).await.unwrap();
     assert!(
-        commit(&git, &p, "barrado", false, None, true)
+        commit(&git, &p, "barrado", false, None, true, None)
             .await
             .is_err()
     );
-    commit(&git, &p, "sem hooks", false, None, false)
+    commit(&git, &p, "sem hooks", false, None, false, None)
         .await
         .unwrap();
     assert_eq!(head_subject(&git, &p).await, "sem hooks");
+}
+
+#[tokio::test]
+async fn commit_uses_profile_identity_without_touching_config() {
+    let (_d, git, p) = setup().await;
+    std::fs::write(p.join("a.txt"), "1").unwrap();
+    stage(&git, &p, &["a.txt".to_owned()]).await.unwrap();
+    let id = CommitIdentity {
+        name: "Bia Trabalho".into(),
+        email: "bia@empresa.dev".into(),
+        sign_format: Some("ssh".into()),
+        signing_key: Some("/tmp/chave.pub".into()),
+    };
+    commit(&git, &p, "pelo perfil", false, Some(false), true, Some(&id))
+        .await
+        .unwrap();
+    let who = git
+        .read(&p, &["log", "-1", "--format=%an <%ae> / %cn <%ce>"])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(
+        who.trim(),
+        "Bia Trabalho <bia@empresa.dev> / Bia Trabalho <bia@empresa.dev>"
+    );
+    // A config do repositório continua a mesma.
+    let name = git.read(&p, &["config", "user.name"]).await.unwrap();
+    assert_eq!(name.stdout_str().trim(), "Ana");
+    assert!(git.read(&p, &["config", "gpg.format"]).await.is_err());
+
+    let bad = CommitIdentity {
+        name: "x\nGIT".into(),
+        email: "a@b".into(),
+        ..Default::default()
+    };
+    std::fs::write(p.join("a.txt"), "2").unwrap();
+    stage(&git, &p, &["a.txt".to_owned()]).await.unwrap();
+    assert!(
+        commit(&git, &p, "ruim", false, None, true, Some(&bad))
+            .await
+            .is_err()
+    );
+    let fmt = CommitIdentity {
+        sign_format: Some("pgp".into()),
+        ..id
+    };
+    assert!(
+        commit(&git, &p, "ruim", false, None, true, Some(&fmt))
+            .await
+            .is_err()
+    );
 }

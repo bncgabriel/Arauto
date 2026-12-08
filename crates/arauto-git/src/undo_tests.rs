@@ -23,7 +23,7 @@ async fn setup() -> (tempfile::TempDir, GitCli, PathBuf) {
 async fn commit_file(git: &GitCli, p: &Path, file: &str, content: &str, msg: &str) {
     std::fs::write(p.join(file), content).unwrap();
     stage(git, p, &[file.to_owned()]).await.unwrap();
-    commit(git, p, msg, false, None, true).await.unwrap();
+    commit(git, p, msg, false, None, true, None).await.unwrap();
 }
 
 async fn out(git: &GitCli, p: &Path, args: &[&str]) -> String {

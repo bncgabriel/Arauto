@@ -1,0 +1,141 @@
+<header class="head-row">
+  <div>
+    <h1>Perfis</h1>
+    <span class="muted"
+      >Cada perfil guarda o autor e a assinatura dos commits. Ele vale sozinho nos repositórios das
+      pastas dele, sem mudar a config do git.</span
+    >
+  </div>
+  <button type="button" (click)="add()">+ Novo perfil</button>
+</header>
+
+@if (!profiles().length) {
+  <p class="muted">
+    Nenhum perfil. Sem perfil, os commits usam o autor e a assinatura da config do git.
+  </p>
+}
+
+@for (p of profiles(); track p.id; let i = $index, last = $last) {
+  <section class="profile table" [attr.aria-label]="'Perfil ' + p.name">
+    <div class="tr opt">
+      <input
+        class="text-input grow profile-name"
+        type="text"
+        aria-label="Nome do perfil"
+        [value]="p.name"
+        (change)="set(p, { name: text($event).trim() || 'Perfil' })"
+      />
+      @if (active()?.id === p.id) {
+        <span class="badge">em uso</span>
+      }
+      <span class="row-actions">
+        @if (profiles().length > 1) {
+          <button
+            type="button"
+            class="small ghost"
+            [disabled]="i === 0"
+            aria-label="Subir (tem prioridade quando duas pastas casam)"
+            title="Subir: tem prioridade quando duas pastas casam"
+            (click)="move(p, -1)"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            class="small ghost"
+            [disabled]="last"
+            aria-label="Descer"
+            (click)="move(p, 1)"
+          >
+            ↓
+          </button>
+        }
+        <button type="button" class="small ghost" (click)="duplicate(p)">Duplicar</button>
+        <button type="button" class="small ghost" (click)="remove(p)">Apagar</button>
+      </span>
+    </div>
+    <div class="tr opt">
+      <span class="grow">Autor dos commits</span>
+      <input
+        class="text-input field-half"
+        type="text"
+        aria-label="Nome do autor"
+        placeholder="Nome"
+        [value]="p.authorName"
+        (change)="set(p, { authorName: text($event).trim() })"
+      />
+      <input
+        class="text-input field-half"
+        type="email"
+        aria-label="E-mail do autor"
+        placeholder="e-mail"
+        [value]="p.authorEmail"
+        (change)="set(p, { authorEmail: text($event).trim() })"
+      />
+    </div>
+    <div class="tr opt">
+      <span class="grow">Assinatura</span>
+      <select
+        class="text-input"
+        aria-label="Assinar os commits"
+        (change)="set(p, { sign: $any(text($event)) })"
+      >
+        <option value="config" [selected]="p.sign === 'config'">Seguir a config do git</option>
+        <option value="always" [selected]="p.sign === 'always'">Assinar sempre</option>
+        <option value="never" [selected]="p.sign === 'never'">Não assinar</option>
+      </select>
+      <select
+        class="text-input"
+        aria-label="Tipo de chave"
+        (change)="set(p, { signFormat: $any(text($event)) })"
+      >
+        <option value="" [selected]="!p.signFormat">Tipo da config</option>
+        <option value="ssh" [selected]="p.signFormat === 'ssh'">SSH</option>
+        <option value="openpgp" [selected]="p.signFormat === 'openpgp'">GPG</option>
+        <option value="x509" [selected]="p.signFormat === 'x509'">X.509</option>
+      </select>
+    </div>
+    <div class="tr opt">
+      <label class="grow" [for]="'key-' + p.id"
+        >Chave <span class="hint">Vazio usa a da config do git.</span></label
+      >
+      <input
+        class="text-input field mono"
+        type="text"
+        [id]="'key-' + p.id"
+        [attr.list]="'keys-' + p.id"
+        [value]="p.signingKey"
+        (change)="set(p, { signingKey: text($event).trim() })"
+      />
+      <datalist [id]="'keys-' + p.id">
+        @for (k of sshKeys.value() ?? []; track k) {
+          <option [value]="k">{{ shortPath(k) }}</option>
+        }
+      </datalist>
+    </div>
+    <div class="tr opt">
+      <label class="grow" [for]="'folders-' + p.id"
+        >Ativa sozinho em
+        <span class="hint"
+          >Uma pasta por linha. <code>**</code> inclui as subpastas; o primeiro perfil que casar
+          vale.</span
+        ></label
+      >
+      <textarea
+        class="text-input field mono folders"
+        rows="2"
+        placeholder="~/trabalho/**"
+        [id]="'folders-' + p.id"
+        [value]="p.folders"
+        (change)="set(p, { folders: text($event) })"
+      ></textarea>
+    </div>
+  </section>
+}
+
+@if (profiles().length) {
+  <p class="muted">
+    O painel de commit mostra o perfil em uso. Ele vale para os commits feitos pelo Arauto; merge,
+    rebase e cherry-pick seguem a config do git.
+  </p>
+}

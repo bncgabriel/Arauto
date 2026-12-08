@@ -170,6 +170,9 @@
       Commit e push
     </button>
   </div>
+  @if (profile(); as p) {
+    <span class="hint">Perfil {{ p.name }}{{ p.authorEmail ? ' · ' + p.authorEmail : '' }}</span>
+  }
   @if (settings.value()?.pre_commit_hook) {
     <span class="hint">{{
       runHooks() ? 'Hooks de pre-commit serão executados' : 'Hooks desligados nas configurações'

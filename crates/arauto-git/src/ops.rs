@@ -75,8 +75,47 @@ pub async fn discard(
     Ok(())
 }
 
+/// Autor e chave de assinatura de um perfil, só para este commit: nada é
+/// gravado na config do repositório.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[ts(export)]
+pub struct CommitIdentity {
+    pub name: String,
+    pub email: String,
+    /// `openpgp`, `ssh` ou `x509`; ausente segue a config.
+    #[ts(optional)]
+    pub sign_format: Option<String>,
+    #[ts(optional)]
+    pub signing_key: Option<String>,
+}
+
+impl CommitIdentity {
+    fn checked(&self) -> Result<(), AppError> {
+        let bad = |v: &str| v.contains(['\n', '\r', '\0']) || v.trim() != v;
+        let fields = [
+            Some(&self.name),
+            Some(&self.email),
+            self.signing_key.as_ref(),
+        ];
+        if self.name.is_empty()
+            || self.email.is_empty()
+            || fields.into_iter().flatten().any(|v| bad(v))
+            || self
+                .sign_format
+                .as_deref()
+                .is_some_and(|f| !matches!(f, "openpgp" | "ssh" | "x509"))
+        {
+            return Err(AppError::new(
+                ErrorCode::Internal,
+                "Autor ou chave do perfil inválidos",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// `sign`: `Some(true)` assina (`-S`), `Some(false)` não assina mesmo com
-/// `commit.gpgsign`, `None` segue a configuração.
+/// `commit.gpgsign`, `None` segue a configuração. `verify`: rodar os hooks.
 pub async fn commit(
     git: &GitCli,
     repo: &Path,
@@ -84,6 +123,7 @@ pub async fn commit(
     amend: bool,
     sign: Option<bool>,
     verify: bool,
+    identity: Option<&CommitIdentity>,
 ) -> Result<(), AppError> {
     if message.trim().is_empty() {
         return Err(AppError::new(
@@ -91,7 +131,28 @@ pub async fn commit(
             "A mensagem do commit está vazia",
         ));
     }
-    let mut args = vec!["commit", "-F", "-"];
+    let mut config: Vec<String> = Vec::new();
+    let mut env: Vec<(&str, &str)> = Vec::new();
+    if let Some(id) = identity {
+        id.checked()?;
+        for k in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+            env.push((k, &id.name));
+        }
+        for k in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+            env.push((k, &id.email));
+        }
+        if let Some(f) = &id.sign_format {
+            config.push(format!("gpg.format={f}"));
+        }
+        if let Some(k) = id.signing_key.as_deref().filter(|k| !k.is_empty()) {
+            config.push(format!("user.signingkey={k}"));
+        }
+    }
+    let mut args: Vec<&str> = Vec::new();
+    for c in &config {
+        args.extend(["-c", c]);
+    }
+    args.extend(["commit", "-F", "-"]);
     if amend {
         args.push("--amend");
     }
@@ -108,6 +169,7 @@ pub async fn commit(
         &args,
         RunOpts {
             stdin: Some(message.as_bytes()),
+            env: &env,
             ..Default::default()
         },
     )

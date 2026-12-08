@@ -424,3 +424,23 @@ input[role='switch']:disabled {
   flex-direction: column;
   gap: 22px;
 }
+
+.profile {
+  display: block;
+}
+
+.profile-name {
+  height: 32px;
+  font-weight: 600;
+}
+
+.field-half {
+  width: 180px;
+  height: 30px;
+}
+
+.folders {
+  height: auto;
+  padding: 6px 8px;
+  resize: vertical;
+}
