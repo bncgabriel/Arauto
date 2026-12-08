@@ -226,3 +226,28 @@ fn keeps_at_most_fifty_entries() {
     }
     assert_eq!(n, 50);
 }
+
+#[tokio::test]
+async fn refuses_branch_name_that_looks_like_an_option() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a.txt", "1", "um").await;
+    // Ref criada à mão em .git: o git não deixaria criar com `branch`.
+    let sha = out(&git, &p, &["rev-parse", "HEAD"]).await;
+    std::fs::write(p.join(".git/refs/heads/--orphan=x"), format!("{sha}\n")).unwrap();
+    let mut to = snapshot(&git, &p).await.unwrap();
+    to.head = Head::Branch("refs/heads/--orphan=x".into());
+    let err = restore(
+        &git,
+        &p,
+        &snapshot(&git, &p).await.unwrap(),
+        &to,
+        UndoMode::Keep,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.message.contains("inválido"), "{}", err.message);
+    assert_eq!(
+        out(&git, &p, &["symbolic-ref", "HEAD"]).await,
+        "refs/heads/main"
+    );
+}
