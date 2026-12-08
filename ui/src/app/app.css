@@ -25,6 +25,13 @@
   font-weight: 600;
 }
 
+.brand-mark {
+  display: block;
+  height: 18px;
+  width: auto;
+  pointer-events: none;
+}
+
 .menubar {
   display: flex;
   gap: 2px;
