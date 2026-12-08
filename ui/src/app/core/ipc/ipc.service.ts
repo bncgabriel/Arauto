@@ -6,6 +6,8 @@ import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
 import type { CommitSettings } from './bindings/CommitSettings';
+import type { ConfigEntry } from './bindings/ConfigEntry';
+import type { GitSetup } from './bindings/GitSetup';
 import type { CommitStat } from './bindings/CommitStat';
 import type { DeviceCode } from './bindings/DeviceCode';
 import type { CommitDetails } from './bindings/CommitDetails';
@@ -58,7 +60,11 @@ interface Commands {
   repo_open: { args: { path: string }; result: RepoSummary };
   repo_close: { args: R; result: void };
   repo_refresh: { args: R; result: RepoSummary };
-  repo_init: { args: { path: string }; result: RepoSummary };
+  repo_init: { args: { path: string; branch?: string }; result: RepoSummary };
+  git_setup: { args: None; result: GitSetup };
+  repo_config: { args: R; result: ConfigEntry[] };
+  repo_config_set: { args: R & { key: string; value: string | null }; result: void };
+  ssh_public_keys: { args: None; result: string[] };
   undo_state: { args: R; result: UndoState };
   undo: { args: R; result: UndoState };
   redo: { args: R; result: UndoState };
@@ -98,7 +104,10 @@ interface Commands {
   unstage_paths: { args: R & { paths: string[] }; result: void };
   discard_paths: { args: R & { tracked: string[]; untracked: string[] }; result: void };
   ignore_pattern: { args: R & { pattern: string }; result: void };
-  commit: { args: R & { message: string; amend: boolean; sign: boolean | null }; result: void };
+  commit: {
+    args: R & { message: string; amend: boolean; sign: boolean | null; verify?: boolean };
+    result: void;
+  };
   commit_settings: { args: R; result: CommitSettings };
   conflict_file: { args: R & { path: string }; result: string };
   rebase_plan: { args: R & { onto: string }; result: PlanCommit[] };

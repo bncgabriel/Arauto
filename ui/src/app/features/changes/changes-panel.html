@@ -171,6 +171,8 @@
     </button>
   </div>
   @if (settings.value()?.pre_commit_hook) {
-    <span class="hint">Hooks de pre-commit serão executados</span>
+    <span class="hint">{{
+      runHooks() ? 'Hooks de pre-commit serão executados' : 'Hooks desligados nas configurações'
+    }}</span>
   }
 </div>

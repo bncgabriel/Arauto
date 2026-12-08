@@ -83,6 +83,7 @@ pub async fn commit(
     message: &str,
     amend: bool,
     sign: Option<bool>,
+    verify: bool,
 ) -> Result<(), AppError> {
     if message.trim().is_empty() {
         return Err(AppError::new(
@@ -93,6 +94,9 @@ pub async fn commit(
     let mut args = vec!["commit", "-F", "-"];
     if amend {
         args.push("--amend");
+    }
+    if !verify {
+        args.push("--no-verify");
     }
     match sign {
         Some(true) => args.push("-S"),
@@ -809,9 +813,20 @@ pub async fn clone(
     result
 }
 
-pub async fn init(git: &GitCli, path: &Path) -> Result<(), AppError> {
+/// `branch`: nome da branch inicial; sem ele vale o `init.defaultBranch` do git.
+pub async fn init(git: &GitCli, path: &Path, branch: Option<&str>) -> Result<(), AppError> {
     std::fs::create_dir_all(path)?;
-    git.write(path, &["init", "-q"]).await.map(drop)
+    let mut args = vec!["init", "-q"];
+    if let Some(b) = branch.map(str::trim).filter(|b| !b.is_empty()) {
+        git.read(
+            path.parent().unwrap_or(path),
+            &["check-ref-format", "--branch", arg(b)?],
+        )
+        .await
+        .map_err(|_| AppError::new(ErrorCode::Internal, format!("nome de branch inválido: {b}")))?;
+        args.extend(["-b", b]);
+    }
+    git.write(path, &args).await.map(drop)
 }
 
 pub async fn remotes(git: &GitCli, repo: &Path) -> Result<Vec<String>, AppError> {

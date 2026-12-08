@@ -24,8 +24,9 @@ import {
 } from '../../core/settings/settings.store';
 import { exactTime } from '../../core/ui/format';
 import { ProviderBadge } from '../../core/ui/provider';
+import { GitSettings } from './git-settings';
 
-export type SettingsSection = 'geral' | 'contas' | 'branches' | 'aparencia' | 'atalhos';
+export type SettingsSection = 'geral' | 'contas' | 'git' | 'branches' | 'aparencia' | 'atalhos';
 
 const SHORTCUTS: [string, string][] = [
   ['Ctrl K', 'Buscar e comandos (command palette)'],
@@ -48,7 +49,7 @@ const SHORTCUTS: [string, string][] = [
   templateUrl: './settings-page.html',
   styleUrl: './settings-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ProviderBadge],
+  imports: [ProviderBadge, GitSettings],
   host: { '(document:keydown.escape)': 'closed.emit()' },
 })
 export class SettingsPage {
@@ -65,6 +66,7 @@ export class SettingsPage {
   protected readonly sections: [SettingsSection, string][] = [
     ['geral', 'Geral'],
     ['contas', 'Contas e instâncias'],
+    ['git', 'Git e assinatura'],
     ['branches', 'Padrões de branch'],
     ['aparencia', 'Aparência e idioma'],
     ['atalhos', 'Atalhos'],

@@ -3,6 +3,7 @@
 //! comportem como no terminal.
 
 pub mod cli;
+pub mod config;
 pub mod diff;
 pub mod history;
 pub mod ops;

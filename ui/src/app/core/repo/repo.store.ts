@@ -7,6 +7,7 @@ import type { RepoStatus } from '../ipc/bindings/RepoStatus';
 import type { RepoSummary } from '../ipc/bindings/RepoSummary';
 import type { UndoState } from '../ipc/bindings/UndoState';
 import { IpcError, IpcService } from '../ipc/ipc.service';
+import { SettingsStore } from '../settings/settings.store';
 import { type ProviderKind, asProviderKind, githubKind } from '../ui/provider';
 
 const RECENT_KEY = 'arauto.recentRepos';
@@ -59,6 +60,7 @@ export interface RepoTab {
 @Injectable({ providedIn: 'root' })
 export class RepoStore {
   private readonly ipc = inject(IpcService);
+  private readonly appSettings = inject(SettingsStore);
 
   readonly repo = signal<RepoSummary | undefined>(undefined);
   readonly status = signal<RepoStatus | undefined>(undefined);
@@ -177,7 +179,8 @@ export class RepoStore {
   }
 
   async init(path: string): Promise<void> {
-    await this.adopt(() => this.ipc.call('repo_init', { path }));
+    const branch = this.appSettings.value().defaultBranch.trim() || undefined;
+    await this.adopt(() => this.ipc.call('repo_init', { path, branch }));
   }
 
   /** Clona e abre. Devolve se deu certo. */
