@@ -61,9 +61,14 @@
 
 .col-date {
   flex: none;
-  width: 96px;
+  width: 124px;
+  min-width: 0;
+  padding-right: 12px;
+  box-sizing: border-box;
+  overflow: hidden;
   color: var(--text-muted);
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .col-sha {
