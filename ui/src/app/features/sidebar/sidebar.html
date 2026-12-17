@@ -64,6 +64,7 @@
       <div
         class="item"
         [class.head]="r.is_head"
+        [class.hidden-branch]="!branchVisible(r.name)"
         [class.drop-target]="drag.accepts(r.name)"
         draggable="true"
         (dragstart)="drag.start($event, r.name)"
@@ -100,6 +101,16 @@
         </button>
         <button
           type="button"
+          class="eye"
+          [class.off]="!branchVisible(r.name)"
+          [attr.aria-label]="branchVisible(r.name) ? 'Ocultar branch' : 'Mostrar branch'"
+          [title]="branchVisible(r.name) ? 'Ocultar no grafo' : 'Mostrar no grafo'"
+          (click)="toggleVisible(r, $event)"
+        >
+          {{ branchVisible(r.name) ? '👁' : '◌' }}
+        </button>
+        <button
+          type="button"
           class="more"
           aria-label="Ações da branch"
           (click)="toggleMenu($event, r.full_name)"
@@ -118,6 +129,13 @@
               </button>
             }
             <button type="button" role="menuitem" (click)="rename(r)">Renomear…</button>
+            <button type="button" role="menuitem" (click)="toggleVisible(r)">
+              {{ branchVisible(r.name) ? 'Ocultar' : 'Mostrar' }}
+            </button>
+            <button type="button" role="menuitem" (click)="isolate(r)">Mostrar só esta</button>
+            @if (filterActive()) {
+              <button type="button" role="menuitem" (click)="showAll()">Mostrar todas</button>
+            }
             @if (!r.is_head) {
               <button type="button" role="menuitem" class="danger-text" (click)="remove(r)">
                 Apagar…
@@ -137,6 +155,7 @@
       @for (r of remotes(); track r.full_name) {
         <div
           class="item"
+          [class.hidden-branch]="!branchVisible(r.name)"
           draggable="true"
           (dragstart)="drag.start($event, r.name)"
           (dragend)="drag.end()"
@@ -153,6 +172,16 @@
           </button>
           <button
             type="button"
+            class="eye"
+            [class.off]="!branchVisible(r.name)"
+            [attr.aria-label]="branchVisible(r.name) ? 'Ocultar branch' : 'Mostrar branch'"
+            [title]="branchVisible(r.name) ? 'Ocultar no grafo' : 'Mostrar no grafo'"
+            (click)="toggleVisible(r, $event)"
+          >
+            {{ branchVisible(r.name) ? '👁' : '◌' }}
+          </button>
+          <button
+            type="button"
             class="more"
             aria-label="Ações da branch remota"
             (click)="toggleMenu($event, r.full_name)"
@@ -161,6 +190,13 @@
           </button>
           @if (menu() === r.full_name) {
             <div class="menu" role="menu">
+              <button type="button" role="menuitem" (click)="toggleVisible(r)">
+                {{ branchVisible(r.name) ? 'Ocultar' : 'Mostrar' }}
+              </button>
+              <button type="button" role="menuitem" (click)="isolate(r)">Mostrar só esta</button>
+              @if (filterActive()) {
+                <button type="button" role="menuitem" (click)="showAll()">Mostrar todas</button>
+              }
               <button type="button" role="menuitem" (click)="switchTo(r)">Trocar para ela</button>
               <button type="button" role="menuitem" (click)="merge(r)">
                 Merge em {{ store.currentBranch() ?? 'HEAD' }}

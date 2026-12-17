@@ -10,7 +10,11 @@ use arauto_git::read::{History, RefTip, open_repo, ref_tips, walk_history};
 use arauto_graph::{Checkpoints, LaneState, Row};
 use gix::ObjectId;
 
+mod filter;
 pub mod wire;
+
+pub use filter::GraphFilter;
+use filter::Selection;
 
 /// Linhas entre checkpoints: janela visível recalculada com no máximo isso de sobra.
 const CHECKPOINT_EVERY: usize = 256;
@@ -63,6 +67,9 @@ pub struct RepoSession {
     checkpoints: Checkpoints<ObjectId>,
     refs_by_commit: HashMap<ObjectId, Vec<String>>,
     head: Option<ObjectId>,
+    /// Nome curto da branch atual (`None` com HEAD solto).
+    head_branch: Option<String>,
+    filter: GraphFilter,
     max_width: usize,
 }
 
@@ -73,16 +80,34 @@ fn short_ref(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Nome curto da branch atual, ou `None` com HEAD solto.
+fn current_branch(repo: &gix::Repository) -> Option<String> {
+    let name = repo.head_name().ok()??;
+    Some(short_ref(&name.as_bstr().to_string()).to_owned())
+}
+
 impl RepoSession {
     /// Abre o repositório e calcula o grafo inteiro. `on_progress` recebe o
     /// número de commits lidos de tempos em tempos.
-    pub fn open(path: &Path, mut on_progress: impl FnMut(usize)) -> Result<Arc<Self>, AppError> {
+    pub fn open(path: &Path, on_progress: impl FnMut(usize)) -> Result<Arc<Self>, AppError> {
+        Self::open_filtered(path, &GraphFilter::default(), on_progress)
+    }
+
+    /// Como [`open`](Self::open), mas o walk parte só das branches que o
+    /// filtro deixa visíveis. Nomes que não existem mais são ignorados.
+    pub fn open_filtered(
+        path: &Path,
+        filter: &GraphFilter,
+        mut on_progress: impl FnMut(usize),
+    ) -> Result<Arc<Self>, AppError> {
         let repo = open_repo(path)?;
         let path = repo
             .workdir()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| repo.git_dir().to_path_buf());
         let tips = ref_tips(&repo)?;
+        let head_branch = current_branch(&repo);
+        let selection = Selection::new(filter, &tips, head_branch.as_deref());
 
         let mut refs_by_commit: HashMap<ObjectId, Vec<String>> = HashMap::new();
         let mut head = None;
@@ -90,16 +115,19 @@ impl RepoSession {
             if t.name == "HEAD" {
                 head = Some(t.commit);
             }
-            refs_by_commit
-                .entry(t.commit)
-                .or_default()
-                .push(short_ref(&t.name).to_owned());
+            if selection.labels(t) {
+                refs_by_commit
+                    .entry(t.commit)
+                    .or_default()
+                    .push(short_ref(&t.name).to_owned());
+            }
         }
 
         let mut checkpoints = Checkpoints::new(CHECKPOINT_EVERY);
         let mut lanes = LaneState::new();
         let mut max_width = 0;
-        let history = walk_history(&repo, tips.iter().map(|t: &RefTip| t.commit), |h, i| {
+        let roots = tips.iter().filter(|t| selection.walks(t));
+        let history = walk_history(&repo, roots.map(|t: &RefTip| t.commit), |h, i| {
             checkpoints.observe(&lanes);
             lanes.push(h.id(i), h.parents(i));
             max_width = max_width.max(lanes.width());
@@ -116,8 +144,26 @@ impl RepoSession {
             checkpoints,
             refs_by_commit,
             head,
+            head_branch,
+            filter: filter.clone(),
             max_width,
         }))
+    }
+
+    /// Filtro pedido na abertura (o que a interface mandou, sem normalizar).
+    pub fn filter(&self) -> &GraphFilter {
+        &self.filter
+    }
+
+    /// Recusa o filtro que esconde a branch atual: o HEAD nunca some do grafo.
+    pub fn check_filter(&self, filter: &GraphFilter) -> Result<(), AppError> {
+        match &self.head_branch {
+            Some(current) if filter.hidden.contains(current) => Err(AppError::new(
+                ErrorCode::Internal,
+                format!("Não dá para ocultar a branch atual ({current})"),
+            )),
+            _ => Ok(()),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -217,6 +263,9 @@ impl RepoSession {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod filter_tests;
 
 #[cfg(test)]
 mod tests {

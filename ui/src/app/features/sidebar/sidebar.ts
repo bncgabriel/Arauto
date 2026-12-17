@@ -13,6 +13,7 @@ import type { StashInfo } from '../../core/ipc/bindings/StashInfo';
 import { PipelinesStore } from '../../core/forge/pipelines.store';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
+import { isFilterActive, isVisible } from '../../core/repo/graph-filter';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
@@ -41,6 +42,7 @@ export class Sidebar {
   protected readonly remotes = computed(() => this.refs().filter((r) => r.kind === 'remote'));
   protected readonly tags = computed(() => this.refs().filter((r) => r.kind === 'tag'));
   protected readonly stashes = computed(() => this.store.status()?.stashes ?? []);
+  protected readonly filterActive = computed(() => isFilterActive(this.store.graphFilter()));
 
   /** Ref (nome completo) com o menu de ações aberto. */
   protected readonly menu = signal<string | undefined>(undefined);
@@ -193,5 +195,25 @@ export class Sidebar {
     await this.store.run(() =>
       this.ipc.call('stash_action', { repo: this.id(), index: s.index, action }),
     );
+  }
+
+  protected branchVisible(name: string): boolean {
+    return isVisible(this.store.graphFilter(), name);
+  }
+
+  protected toggleVisible(ref: RefInfo, ev?: Event): void {
+    ev?.stopPropagation();
+    this.menu.set(undefined);
+    void this.store.toggleBranchVisible(ref.name);
+  }
+
+  protected isolate(ref: RefInfo): void {
+    this.menu.set(undefined);
+    void this.store.isolateBranch(ref.name);
+  }
+
+  protected showAll(): void {
+    this.menu.set(undefined);
+    void this.store.showAllBranches();
   }
 }

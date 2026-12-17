@@ -9,6 +9,7 @@ import type { CommitIdentity } from './bindings/CommitIdentity';
 import type { CommitSettings } from './bindings/CommitSettings';
 import type { ConfigEntry } from './bindings/ConfigEntry';
 import type { GitSetup } from './bindings/GitSetup';
+import type { GraphFilter } from './bindings/GraphFilter';
 import type { NetInfo } from './bindings/NetInfo';
 import type { NetProbe } from './bindings/NetProbe';
 import type { CommitStat } from './bindings/CommitStat';
@@ -93,6 +94,7 @@ interface Commands {
   graph_window: { args: R & { start: number; count: number }; result: ArrayBuffer };
   graph_search: { args: R & { query: string }; result: SearchHit[] };
   graph_index_of: { args: R & { id: string }; result: number | null };
+  set_graph_filter: { args: R & { filter: GraphFilter }; result: RepoSummary };
   repo_status: { args: R; result: RepoStatus };
   file_diff: { args: R & { path: string; staged: boolean; untracked: boolean }; result: FileDiff };
   commit_diff: { args: R & { commit: string }; result: FileDiff[] };

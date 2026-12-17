@@ -144,7 +144,11 @@ dependencies = [
  "arauto-git",
  "arauto-graph",
  "gix",
+ "insta",
+ "serde",
+ "serde_json",
  "tempfile",
+ "ts-rs",
 ]
 
 [[package]]

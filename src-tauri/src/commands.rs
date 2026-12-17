@@ -21,7 +21,7 @@ use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
 use arauto_git::undo::{self, UndoHistory, UndoState};
-use arauto_repo::RepoSession;
+use arauto_repo::{GraphFilter, RepoSession};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use ts_rs::TS;
@@ -52,6 +52,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         graph_window,
         graph_search,
         graph_index_of,
+        set_graph_filter,
         repo_status,
         file_diff,
         commit_diff,
@@ -173,8 +174,16 @@ fn user_path(input: &str) -> PathBuf {
 }
 
 async fn load_session(path: PathBuf, ctx: Option<JobContext>) -> Result<Arc<RepoSession>> {
+    load_session_filtered(path, GraphFilter::default(), ctx).await
+}
+
+async fn load_session_filtered(
+    path: PathBuf,
+    filter: GraphFilter,
+    ctx: Option<JobContext>,
+) -> Result<Arc<RepoSession>> {
     tauri::async_runtime::spawn_blocking(move || {
-        RepoSession::open(&path, |n| {
+        RepoSession::open_filtered(&path, &filter, |n| {
             if let Some(ctx) = &ctx {
                 ctx.progress(format!("{n} commits lidos"), None);
             }
@@ -235,8 +244,9 @@ fn repo_close(state: State<'_, AppState>, repo: u32) {
 /// Recalcula o grafo (refs mudaram) mantendo o mesmo id.
 #[tauri::command]
 async fn repo_refresh(state: State<'_, AppState>, repo: u32) -> Result<RepoSummary> {
-    let path = state.session(repo)?.path().to_owned();
-    let session = load_session(path, None).await?;
+    let current = state.session(repo)?;
+    let session =
+        load_session_filtered(current.path().to_owned(), current.filter().clone(), None).await?;
     let summary = RepoSummary::of(repo, &session);
     if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
         open.session = session;
@@ -358,6 +368,33 @@ async fn graph_index_of(state: State<'_, AppState>, repo: u32, id: String) -> Re
     tauri::async_runtime::spawn_blocking(move || session.index_of(&id).map(|i| i as u32))
         .await
         .map_err(internal)
+}
+
+/// Esconde ou isola branches no grafo e recalcula as linhas. O HEAD nunca é
+/// ocultado: pedir isso é recusado. Avisa a interface com `repo://changed`.
+#[tauri::command]
+async fn set_graph_filter(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    filter: GraphFilter,
+) -> Result<RepoSummary> {
+    let current = state.session(repo)?;
+    current.check_filter(&filter)?;
+    let session = load_session_filtered(current.path().to_owned(), filter, None).await?;
+    let summary = RepoSummary::of(repo, &session);
+    if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
+        open.session = session;
+    }
+    let _ = app.emit(
+        REPO_CHANGED,
+        RepoChanged {
+            repo,
+            refs: true,
+            files: false,
+        },
+    );
+    Ok(summary)
 }
 
 // --- Leituras ---
@@ -683,8 +720,9 @@ async fn undo_step(app: &AppHandle, state: &AppState, repo: u32, redo: bool) -> 
 }
 
 async fn repo_refresh_inner(state: &AppState, repo: u32) -> Result<()> {
-    let path = state.session(repo)?.path().to_owned();
-    let session = load_session(path, None).await?;
+    let current = state.session(repo)?;
+    let session =
+        load_session_filtered(current.path().to_owned(), current.filter().clone(), None).await?;
     if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
         open.session = session;
     }
