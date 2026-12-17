@@ -198,6 +198,10 @@ interface Commands {
     args: R & { number: number; method: MergeMethod; deleteBranch: string | null };
     result: void;
   };
+  forge_pull_auto_merge: {
+    args: R & { number: number; method: MergeMethod | null };
+    result: void;
+  };
   forge_my_work: { args: { host: string }; result: MyWork };
   forge_capabilities: { args: R; result: Capabilities };
   history_purge_preview: { args: R & { path: string }; result: PurgePreview };

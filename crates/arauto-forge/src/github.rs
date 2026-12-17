@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::http_cache::{self, HttpCache, RateLimit, RateLimitSink, RetryPolicy};
 use crate::types::{
-    AccountRepo, Check, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue, IssueOptions,
-    IssueState, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PrComment, PrCommit,
-    PrDetails, PrFile, PrReview, PrState, PullRequest, ReviewEvent, WorkItem,
+    AccountRepo, AutoMerge, Check, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue,
+    IssueOptions, IssueState, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PrComment,
+    PrCommit, PrDetails, PrFile, PrReview, PrState, PullRequest, ReviewEvent, WorkItem,
 };
 
 /// Cliente autenticado com um token. O token nunca aparece em logs nem em erros.
@@ -166,6 +166,17 @@ struct ApiPull {
     additions: u32,
     #[serde(default)]
     deletions: u32,
+    #[serde(default)]
+    node_id: Option<String>,
+    #[serde(default)]
+    auto_merge: Option<ApiAutoMerge>,
+}
+
+#[derive(Deserialize)]
+struct ApiAutoMerge {
+    enabled_by: Option<Login>,
+    #[serde(default)]
+    merge_method: String,
 }
 
 impl ApiPull {
@@ -201,6 +212,18 @@ impl ApiPull {
                 .iter()
                 .map(|r| r.login.clone())
                 .collect(),
+            auto_merge: self.auto_merge.as_ref().map(|a| AutoMerge {
+                enabled_by: a
+                    .enabled_by
+                    .as_ref()
+                    .map(|u| u.login.clone())
+                    .unwrap_or_default(),
+                method: match a.merge_method.as_str() {
+                    "squash" => MergeMethod::Squash,
+                    "rebase" => MergeMethod::Rebase,
+                    _ => MergeMethod::Merge,
+                },
+            }),
         }
     }
 }
@@ -382,6 +405,20 @@ struct Assignees<'a> {
 
 #[derive(Deserialize)]
 struct ApiError {
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct GraphqlReply {
+    data: Option<serde_json::Value>,
+    errors: Option<Vec<GraphqlError>>,
+}
+
+#[derive(Deserialize)]
+struct GraphqlError {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(default)]
     message: String,
 }
 
@@ -847,6 +884,83 @@ impl GitHub {
         Ok(())
     }
 
+    /// Liga (`Some`) ou desliga (`None`) o merge automático do PR. O GraphQL
+    /// pede o id global do PR, que vem do REST (`node_id`).
+    pub async fn set_auto_merge(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        method: Option<MergeMethod>,
+    ) -> Result<(), AppError> {
+        let base = Self::repo_path(owner, repo)?;
+        let pull: ApiPull = self
+            .request(Method::GET, &format!("{base}/pulls/{number}"))
+            .await?;
+        let id = pull.node_id.filter(|n| !n.is_empty()).ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Forge,
+                "O GitHub não devolveu o identificador do PR",
+            )
+            .with_action("Esta versão do GitHub pode não ter merge automático")
+        })?;
+        match method {
+            Some(m) => {
+                let method = match m {
+                    MergeMethod::Merge => "MERGE",
+                    MergeMethod::Squash => "SQUASH",
+                    MergeMethod::Rebase => "REBASE",
+                };
+                self.graphql(
+                    "mutation($id: ID!, $method: PullRequestMergeMethod!) { \
+                     enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method}) { \
+                     pullRequest { number autoMergeRequest { enabledBy { login } mergeMethod } } } }",
+                    serde_json::json!({"id": id, "method": method}),
+                )
+                .await
+            }
+            None => {
+                self.graphql(
+                    "mutation($id: ID!) { \
+                     disablePullRequestAutoMerge(input: {pullRequestId: $id}) { \
+                     pullRequest { number } } }",
+                    serde_json::json!({"id": id}),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Mutação GraphQL. O GitHub responde 200 mesmo quando recusa: o erro vem
+    /// no corpo (`errors`), então é lido aqui. Nunca repete (é escrita).
+    async fn graphql(&self, query: &str, variables: serde_json::Value) -> Result<(), AppError> {
+        let body = serde_json::to_vec(&serde_json::json!({"query": query, "variables": variables}))
+            .map_err(|e| AppError::new(ErrorCode::Forge, format!("Corpo inválido: {e}")))?;
+        let resp = self
+            .raw_url(Method::POST, &graphql_url(&self.api), Some(body), None)
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let message = resp
+                .json::<ApiError>()
+                .await
+                .map(|e| e.message)
+                .unwrap_or_default();
+            return Err(api_error(status, false, &message));
+        }
+        let reply: GraphqlReply = resp.json().await.map_err(network)?;
+        if let Some(e) = reply.errors.unwrap_or_default().into_iter().next() {
+            return Err(auto_merge_error(e.kind.as_deref(), &e.message));
+        }
+        if reply.data.is_none_or(|d| d.is_null()) {
+            return Err(AppError::new(
+                ErrorCode::Forge,
+                "O GitHub respondeu sem dados",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn delete(&self, path: &str) -> Result<(), AppError> {
         let resp = self.raw(Method::DELETE, path, None, None).await?;
         if resp.status().is_success() {
@@ -967,13 +1081,24 @@ impl GitHub {
         body: Option<Vec<u8>>,
         validator: Option<&CachedResponse>,
     ) -> Result<reqwest::Response, AppError> {
-        let url = format!("{}{path}", self.api);
+        self.raw_url(method, &format!("{}{path}", self.api), body, validator)
+            .await
+    }
+
+    /// Como `raw`, com a URL completa (o GraphQL não fica sob a base do REST).
+    async fn raw_url(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<Vec<u8>>,
+        validator: Option<&CachedResponse>,
+    ) -> Result<reqwest::Response, AppError> {
         let is_read = method == Method::GET;
         let mut attempt = 1;
         loop {
             let mut req = self
                 .http
-                .request(method.clone(), &url)
+                .request(method.clone(), url)
                 .bearer_auth(&self.token)
                 .header(header::ACCEPT, "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28");
@@ -1007,6 +1132,61 @@ impl GitHub {
             }
             return Err(api_error(resp.status(), true, ""));
         }
+    }
+}
+
+/// URL do GraphQL a partir da base da API REST.
+pub(crate) fn graphql_url(api: &str) -> String {
+    match api.strip_suffix("/api/v3") {
+        Some(root) => format!("{root}/api/graphql"),
+        None => format!("{}/graphql", api.trim_end_matches('/')),
+    }
+}
+
+/// Erro do GraphQL (`type` e mensagem do GitHub) em mensagem em português.
+///
+/// O texto em inglês varia entre versões do GitHub: o que não for reconhecido
+/// mantém a mensagem original no fim.
+pub(crate) fn auto_merge_error(kind: Option<&str>, message: &str) -> AppError {
+    let lower = message.to_lowercase();
+    match kind {
+        Some("RATE_LIMITED") => {
+            AppError::new(ErrorCode::Forge, "Limite de requisições do GitHub atingido")
+                .with_action("Espere alguns minutos e tente de novo")
+        }
+        Some("FORBIDDEN") => AppError::new(
+            ErrorCode::Auth,
+            "O token não tem permissão para mudar este PR",
+        )
+        .with_action("Gere um token com escrita em pull requests e conecte de novo"),
+        Some("NOT_FOUND") => api_error(StatusCode::NOT_FOUND, false, message),
+        Some("UNPROCESSABLE") if lower.contains("auto merge is not allowed")
+            || lower.contains("auto-merge is not allowed") =>
+        {
+            AppError::new(ErrorCode::Forge, "Este repositório não permite merge automático")
+                .with_action(
+                    "Peça a quem administra para ligar \"Allow auto-merge\" nas configurações do repositório",
+                )
+        }
+        Some("UNPROCESSABLE") if lower.contains("clean status") => AppError::new(
+            ErrorCode::Forge,
+            "O PR já está pronto para merge, então não há o que esperar",
+        )
+        .with_action("Faça o merge agora"),
+        Some("UNPROCESSABLE") if lower.contains("draft") => {
+            AppError::new(ErrorCode::Forge, "Rascunho não aceita merge automático")
+                .with_action("Marque o PR como pronto para revisão")
+        }
+        Some("UNPROCESSABLE") if lower.contains("protected branch") => AppError::new(
+            ErrorCode::Forge,
+            "A branch de destino não exige checks nem revisões, então o merge automático não se aplica",
+        )
+        .with_action("Configure uma regra de proteção na branch de destino"),
+        Some("UNPROCESSABLE") => AppError::new(
+            ErrorCode::Forge,
+            format!("O GitHub não aceitou o merge automático: {message}"),
+        ),
+        _ => AppError::new(ErrorCode::Forge, format!("O GitHub respondeu: {message}")),
     }
 }
 
@@ -1079,7 +1259,9 @@ pub(crate) fn api_error(status: StatusCode, rate_limited: bool, message: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{body_partial_json, header, method, path, query_param};
+    use wiremock::matchers::{
+        body_partial_json, body_string_contains, header, method, path, query_param,
+    };
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
@@ -1535,5 +1717,337 @@ mod tests {
         let err = gh.user().await.unwrap_err();
         assert_eq!(err.code, ErrorCode::Forge);
         assert!(err.message.contains("Limite"));
+    }
+
+    // --- Merge automático ---
+
+    fn node_pull_json(number: u32, node: Option<&str>) -> serde_json::Value {
+        let mut v = pull_json(number, false);
+        if let Some(n) = node {
+            v["node_id"] = serde_json::json!(n);
+        }
+        v
+    }
+
+    async fn mock_node(server: &MockServer, number: u32, node: Option<&str>) {
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/octo/app/pulls/{number}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(node_pull_json(number, node)))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    fn gql_errors(kind: &str, message: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {"enablePullRequestAutoMerge": null},
+            "errors": [{"type": kind, "message": message, "path": ["enablePullRequestAutoMerge"]}]
+        }))
+    }
+
+    #[tokio::test]
+    async fn enable_auto_merge_sends_mutation_with_node_id_and_method() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(header("authorization", "Bearer tok"))
+            .and(body_string_contains("enablePullRequestAutoMerge"))
+            .and(body_partial_json(
+                serde_json::json!({"variables": {"id": "PR_node9", "method": "SQUASH"}}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"enablePullRequestAutoMerge": {"pullRequest": {
+                    "number": 9,
+                    "autoMergeRequest": {"mergeMethod": "SQUASH", "enabledBy": {"login": "ana"}}
+                }}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        gh.set_auto_merge("octo", "app", 9, Some(MergeMethod::Squash))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn enable_auto_merge_maps_each_method() {
+        for (m, name) in [
+            (MergeMethod::Merge, "MERGE"),
+            (MergeMethod::Squash, "SQUASH"),
+            (MergeMethod::Rebase, "REBASE"),
+        ] {
+            let server = MockServer::start().await;
+            mock_node(&server, 3, Some("PR_n3")).await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(
+                    serde_json::json!({"variables": {"method": name}}),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 3}}}}),
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+            gh.set_auto_merge("octo", "app", 3, Some(m)).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn disable_auto_merge_sends_disable_mutation() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("disablePullRequestAutoMerge"))
+            .and(body_partial_json(
+                serde_json::json!({"variables": {"id": "PR_node9"}}),
+            ))
+            // Desligar devolve `autoMergeRequest: null`; é sucesso.
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"disablePullRequestAutoMerge": {"pullRequest": {
+                    "number": 9, "autoMergeRequest": null
+                }}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        gh.set_auto_merge("octo", "app", 9, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unprocessable_errors_become_portuguese_messages() {
+        for (english, expected) in [
+            (
+                "Pull request Auto merge is not allowed for this repository",
+                "não permite merge automático",
+            ),
+            ("Pull request is in clean status", "já está pronto"),
+            ("Pull request is a draft", "Rascunho"),
+            (
+                "Pull request Protected branch rules not configured for this branch",
+                "não exige",
+            ),
+        ] {
+            let server = MockServer::start().await;
+            mock_node(&server, 9, Some("PR_node9")).await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(gql_errors("UNPROCESSABLE", english))
+                .mount(&server)
+                .await;
+            let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+            let err = gh
+                .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::Forge, "{english}");
+            assert!(err.message.contains(expected), "{english}: {}", err.message);
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_unprocessable_keeps_the_github_text() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(gql_errors(
+                "UNPROCESSABLE",
+                "Algo novo que o GitHub inventou",
+            ))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh
+            .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forge);
+        assert!(err.message.contains("não aceitou"));
+        assert!(err.message.contains("Algo novo que o GitHub inventou"));
+    }
+
+    #[tokio::test]
+    async fn forbidden_graphql_error_is_auth() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(gql_errors(
+                "FORBIDDEN",
+                "Resource not accessible by personal access token",
+            ))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh
+            .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+        assert!(err.message.contains("permissão"));
+    }
+
+    #[tokio::test]
+    async fn rate_limited_graphql_error_is_the_limit_message() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(gql_errors("RATE_LIMITED", "API rate limit exceeded"))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh
+            .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forge);
+        assert!(err.message.contains("Limite"));
+    }
+
+    #[tokio::test]
+    async fn graphql_http_401_is_auth() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_json(serde_json::json!({"message": "Bad credentials"})),
+            )
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh
+            .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Auth);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_without_node_id_fails_without_graphql_call() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, None).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh
+            .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forge);
+        assert!(err.message.contains("identificador"));
+    }
+
+    #[tokio::test]
+    async fn graphql_data_null_without_errors_is_forge_error() {
+        let server = MockServer::start().await;
+        mock_node(&server, 9, Some("PR_node9")).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": null})),
+            )
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh
+            .set_auto_merge("octo", "app", 9, Some(MergeMethod::Merge))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forge);
+    }
+
+    #[tokio::test]
+    async fn pulls_and_pull_map_auto_merge() {
+        let on = |method: &str, by: serde_json::Value| {
+            let mut v = pull_json(7, false);
+            v["auto_merge"] = serde_json::json!({
+                "enabled_by": by, "merge_method": method,
+                "commit_title": "t", "commit_message": "m"
+            });
+            v
+        };
+        let off = pull_json(8, false);
+        let mut off_null = pull_json(9, false);
+        off_null["auto_merge"] = serde_json::Value::Null;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/octo/app/pulls"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                on("squash", serde_json::json!({"login": "ana"})),
+                off,
+                off_null,
+                on("estranho", serde_json::Value::Null),
+            ])))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let pulls = gh.pulls("octo", "app", IssueState::Open).await.unwrap();
+        assert_eq!(
+            pulls[0].auto_merge,
+            Some(AutoMerge {
+                enabled_by: "ana".into(),
+                method: MergeMethod::Squash
+            })
+        );
+        assert_eq!(pulls[1].auto_merge, None);
+        assert_eq!(pulls[2].auto_merge, None);
+        // Método desconhecido e conta apagada: ainda assim está ligado.
+        assert_eq!(
+            pulls[3].auto_merge,
+            Some(AutoMerge {
+                enabled_by: String::new(),
+                method: MergeMethod::Merge
+            })
+        );
+    }
+
+    #[test]
+    fn graphql_url_follows_api_base() {
+        assert_eq!(
+            graphql_url("https://api.github.com"),
+            "https://api.github.com/graphql"
+        );
+        assert_eq!(
+            graphql_url("https://api.acme.ghe.com"),
+            "https://api.acme.ghe.com/graphql"
+        );
+        assert_eq!(
+            graphql_url("https://ghes.empresa.com/api/v3"),
+            "https://ghes.empresa.com/api/graphql"
+        );
+        assert_eq!(
+            graphql_url("https://ghes.empresa.com:8443/api/v3"),
+            "https://ghes.empresa.com:8443/api/graphql"
+        );
+        assert_eq!(
+            graphql_url("http://127.0.0.1:1234"),
+            "http://127.0.0.1:1234/graphql"
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_merge_rejects_odd_path_segments() {
+        let gh = GitHub::with_api("github.com", "http://127.0.0.1:9", "tok").unwrap();
+        for (o, r) in [("octo", "../x"), ("o/x", "app"), ("", "app")] {
+            let err = gh
+                .set_auto_merge(o, r, 1, Some(MergeMethod::Merge))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::Forge, "{o}/{r}");
+            assert!(err.message.contains("Nome inválido"), "{o}/{r}");
+        }
     }
 }
