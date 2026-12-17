@@ -47,11 +47,31 @@
           <input
             class="text-input mono"
             type="url"
-            aria-label="Endereço da instância"
+            aria-label="Endereço da instância ou de um repositório dela"
             placeholder="https://github.suaempresa.com"
             [value]="serverUrl()"
-            (input)="serverUrl.set($any($event.target).value)"
+            (input)="setServerUrl($any($event.target).value)"
+            (change)="detect()"
+            (keydown.enter)="detect()"
           />
+          <div class="detected" role="status" aria-live="polite">
+            @if (detecting()) {
+              <span class="spinner" aria-hidden="true"></span>Verificando…
+            } @else if (detected(); as d) {
+              @if (detectedProvider(); as kind) {
+                <app-provider [kind]="kind" [host]="d.host" [name]="false" />
+                <span>{{ detectedLabel() }}</span>
+              } @else {
+                <span class="danger-text small">{{ detectedLabel() }}</span>
+                @if (connectable()) {
+                  <span class="muted small">Você ainda pode tentar entrar com um token.</span>
+                }
+              }
+              @if (gitlabDetected()) {
+                <span class="muted small">O login no GitLab chega em breve.</span>
+              }
+            }
+          </div>
         </fieldset>
       }
 
@@ -151,7 +171,7 @@
         <button
           type="button"
           class="primary big"
-          [disabled]="!host() || !token().trim()"
+          [disabled]="!host() || !connectable() || !token().trim()"
           (click)="connectToken()"
         >
           Conectar

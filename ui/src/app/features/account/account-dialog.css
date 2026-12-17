@@ -201,3 +201,12 @@ legend {
   background: none;
   color: var(--accent-soft);
 }
+
+.detected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 20px;
+  font-size: 12px;
+}

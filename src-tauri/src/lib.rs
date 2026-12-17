@@ -141,6 +141,9 @@ pub fn run() {
                 }
             });
 
+            if let Ok(dir) = app.path().app_data_dir() {
+                commands::set_host_cache_file(dir.join("hosts.sqlite"));
+            }
             let trust = open_trust_store(app.handle());
             app.manage(AppState::new(git, jobs, trust));
             Ok(())

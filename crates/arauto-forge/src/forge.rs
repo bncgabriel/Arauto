@@ -270,11 +270,7 @@ mod tests {
     use crate::types::Provider;
 
     fn remote(host: &str) -> RemoteRef {
-        RemoteRef {
-            host: host.into(),
-            owner: "octo".into(),
-            name: "app".into(),
-        }
+        RemoteRef::new(host, vec!["octo".into(), "app".into()])
     }
 
     fn code<T>(r: Result<T, arauto_core::AppError>) -> ErrorCode {
