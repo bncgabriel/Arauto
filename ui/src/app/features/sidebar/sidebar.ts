@@ -14,9 +14,11 @@ import { PipelinesStore } from '../../core/forge/pipelines.store';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
 import { isFilterActive, isVisible } from '../../core/repo/graph-filter';
+import { previewMessage } from '../../core/repo/merge-preview';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
+import { RemoteConflicts } from './remote-conflicts';
 
 @Component({
   selector: 'app-sidebar',
@@ -36,6 +38,16 @@ export class Sidebar {
   protected readonly store = inject(RepoStore);
   protected readonly ci = inject(PipelinesStore);
   protected readonly drag = inject(BranchDrag);
+  private readonly remoteConflicts = inject(RemoteConflicts);
+
+  /** Arquivos que vão conflitar ao integrar o upstream, por branch local. */
+  protected conflictsWithRemote(name: string): string[] {
+    return this.remoteConflicts.files()[name] ?? [];
+  }
+
+  protected conflictTitle(r: RefInfo): string {
+    return `Integrar ${r.upstream} vai gerar conflito em: ${this.conflictsWithRemote(r.name).join(', ')}`;
+  }
 
   private readonly refs = computed(() => this.store.status()?.refs ?? []);
   protected readonly locals = computed(() => this.refs().filter((r) => r.kind === 'local'));
@@ -96,7 +108,17 @@ export class Sidebar {
 
   protected async merge(ref: RefInfo): Promise<void> {
     const current = this.store.currentBranch() ?? 'HEAD';
-    if (!(await this.dialogs.confirm(`Merge de ${ref.name} em ${current}?`, '', 'Merge'))) return;
+    const preview = await this.ipc
+      .call('merge_preview', { repo: this.id(), ours: current, theirs: ref.name })
+      .catch(() => undefined);
+    if (
+      !(await this.dialogs.confirm(
+        `Merge de ${ref.name} em ${current}?`,
+        previewMessage(preview),
+        'Merge',
+      ))
+    )
+      return;
     await this.store.run(() => this.ipc.call('merge', { repo: this.id(), rev: ref.name }));
   }
 

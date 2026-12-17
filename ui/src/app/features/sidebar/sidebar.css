@@ -123,6 +123,12 @@ h2 {
   font-weight: 400;
 }
 
+.conflict-warn {
+  flex: none;
+  color: var(--warning);
+  font-size: 12px;
+}
+
 .track.gone {
   color: var(--warning);
 }

@@ -80,6 +80,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::network::cert_remove,
         crate::network::network_test,
         conflict_file,
+        merge_preview,
         rebase_plan,
         rebase_interactive,
         resolve_conflict,
@@ -571,6 +572,18 @@ async fn commit_settings(state: State<'_, AppState>, repo: u32) -> Result<ops::C
 async fn conflict_file(state: State<'_, AppState>, repo: u32, path: String) -> Result<String> {
     let root = state.session(repo)?.path().to_owned();
     ops::read_conflicted(&state.git()?, &root, &path).await
+}
+
+/// Prevê, sem mexer em nada, se o merge de `theirs` em `ours` dá conflito.
+#[tauri::command]
+async fn merge_preview(
+    state: State<'_, AppState>,
+    repo: u32,
+    ours: String,
+    theirs: String,
+) -> Result<ops::MergePreview> {
+    let root = state.session(repo)?.path().to_owned();
+    ops::merge_preview(&state.git()?, &root, &ours, &theirs).await
 }
 
 /// Commits que entram num rebase sobre `onto`.
