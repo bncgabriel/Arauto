@@ -22,6 +22,7 @@ use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
 use arauto_git::undo::{self, UndoHistory, UndoState};
+use arauto_git::worktree::{self, Worktree};
 use arauto_repo::{GraphFilter, RepoSession};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -87,6 +88,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         checkout,
         checkout_remote,
         checkout_detached,
+        worktrees,
+        worktree_add,
+        worktree_remove,
+        worktree_prune,
         create_branch,
         rename_branch,
         delete_branch,
@@ -644,6 +649,33 @@ where
     result
 }
 
+/// Como `write`, mas sem entrar no histórico de desfazer, que é zerado no
+/// fim: desfazer uma operação anterior poderia apagar uma branch que uma
+/// worktree ainda usa.
+async fn write_plain<F, Fut>(
+    app: &AppHandle,
+    state: &AppState,
+    repo: u32,
+    label: &str,
+    f: F,
+) -> Result<()>
+where
+    F: FnOnce(GitCli, PathBuf) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    let path = state.session(repo)?.path().to_owned();
+    let git = state.git()?;
+    let key = path.display().to_string();
+    let (_, handle) = state.jobs.submit(key, JobKind::Write, label, {
+        let path = path.clone();
+        move |_ctx| f(git, path)
+    });
+    let result = handle.await.map_err(internal)?;
+    state.undo.lock().unwrap().entry(path).or_default().clear();
+    refresh_and_notify(app, state, repo).await;
+    result
+}
+
 async fn refresh_and_notify(app: &AppHandle, state: &AppState, repo: u32) {
     match repo_refresh_inner(state, repo).await {
         Ok(()) => {
@@ -798,6 +830,59 @@ write_cmd!(apply_lines, "Aplicar linhas", (path: String, index: u32, header: Str
 });
 write_cmd!(checkout, "Trocar de branch", (branch: String), |git, root| ops::checkout(&git, &root, &branch));
 write_cmd!(checkout_remote, "Trocar de branch", (branch: String), |git, root| ops::checkout_remote(&git, &root, &branch));
+#[tauri::command]
+async fn worktrees(state: State<'_, AppState>, repo: u32) -> Result<Vec<Worktree>> {
+    let root = state.session(repo)?.path().to_owned();
+    worktree::list_worktrees(&state.git()?, &root).await
+}
+
+#[tauri::command]
+async fn worktree_add(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    branch: String,
+    new_branch: bool,
+) -> Result<()> {
+    let target = user_path(&path);
+    write_plain(&app, &state, repo, "Criar worktree", move |git, root| async move {
+        worktree::add(&git, &root, &target, &branch, new_branch).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn worktree_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    force: bool,
+) -> Result<()> {
+    let target = user_path(&path);
+    write_plain(
+        &app,
+        &state,
+        repo,
+        "Remover worktree",
+        move |git, root| async move { worktree::remove(&git, &root, &target, force).await },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn worktree_prune(app: AppHandle, state: State<'_, AppState>, repo: u32) -> Result<()> {
+    write_plain(
+        &app,
+        &state,
+        repo,
+        "Limpar worktrees órfãs",
+        |git, root| async move { worktree::prune(&git, &root).await },
+    )
+    .await
+}
+
 write_cmd!(checkout_detached, "Trocar de branch", (rev: String), |git, root| ops::checkout_detached(&git, &root, &rev));
 write_cmd!(create_branch, "Criar branch", (name: String, start: String, switch: bool),
     |git, root| ops::create_branch(&git, &root, &name, &start, switch));
