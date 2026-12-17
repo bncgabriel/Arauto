@@ -9,6 +9,7 @@ import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 import { BranchDialogService } from '../branch/branch-dialog.service';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
+import { signatureBadge } from './signature-badge';
 
 const RESET_TEXT: Record<ResetMode, string> = {
   soft: 'mantém as alterações no stage',
@@ -33,6 +34,7 @@ export class CommitPanel {
   private readonly branches = inject(BranchDialogService);
   protected readonly details = this.data.details;
   protected readonly files = this.data.files;
+  protected readonly signature = computed(() => signatureBadge(this.details.value()?.signature));
 
   /** Primeira linha da mensagem e o resto. */
   protected readonly message = computed(() => {

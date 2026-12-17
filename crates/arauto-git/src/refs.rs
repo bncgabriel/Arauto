@@ -235,6 +235,139 @@ pub struct CommitDetails {
     pub committer_email: String,
     pub committer_time: i64,
     pub message: String,
+    /// `None` quando o commit não tem assinatura.
+    pub signature: Option<SignatureInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SignatureStatus {
+    Valid,
+    Invalid,
+    /// Não foi possível confirmar: chave desconhecida ou sem confiança.
+    UnknownKey,
+    Expired,
+    Revoked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SignatureKind {
+    Gpg,
+    Ssh,
+    X509,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SignatureInfo {
+    pub status: SignatureStatus,
+    pub kind: SignatureKind,
+    pub signer: Option<String>,
+    pub key: Option<String>,
+}
+
+/// Significado de `%G?` para um commit que tem assinatura. `N` aqui quer dizer
+/// que o git não conseguiu verificar (por exemplo, SSH sem
+/// `gpg.ssh.allowedSignersFile`), então vira "não verificada" como o resto.
+fn parse_signature_status(code: &str) -> SignatureStatus {
+    match code {
+        "G" => SignatureStatus::Valid,
+        "B" => SignatureStatus::Invalid,
+        "X" | "Y" => SignatureStatus::Expired,
+        "R" => SignatureStatus::Revoked,
+        // U (chave sem confiança), E (falta a chave), N e qualquer outro.
+        _ => SignatureStatus::UnknownKey,
+    }
+}
+
+/// Tipo da assinatura, lido dos cabeçalhos `gpgsig` do objeto commit. Só conta
+/// o cabeçalho de nível superior: `mergetag` e a mensagem ficam de fora.
+fn signature_kind(commit_object: &str) -> Option<SignatureKind> {
+    let mut lines = commit_object.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            return None;
+        }
+        let Some(first) = line
+            .strip_prefix("gpgsig ")
+            .or_else(|| line.strip_prefix("gpgsig-sha256 "))
+        else {
+            continue;
+        };
+        let mut sig = first.to_owned();
+        while let Some(next) = lines.next_if(|l| l.starts_with(' ')) {
+            sig.push('\n');
+            sig.push_str(next);
+        }
+        let kind = if sig.contains("BEGIN SSH SIGNATURE") {
+            SignatureKind::Ssh
+        } else if sig.contains("BEGIN SIGNED MESSAGE") {
+            SignatureKind::X509
+        } else if sig.contains("BEGIN PGP SIGNATURE") || sig.contains("BEGIN PGP MESSAGE") {
+            SignatureKind::Gpg
+        } else {
+            continue;
+        };
+        return Some(kind);
+    }
+    None
+}
+
+/// De `%G?%x1f%GS%x1f%GK`.
+fn parse_signature(kind: SignatureKind, output: &str) -> SignatureInfo {
+    let mut f = output.trim_end_matches(['\n', '\r']).splitn(3, '\x1f');
+    let status = parse_signature_status(f.next().unwrap_or("").trim());
+    let mut text = || {
+        f.next()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    let signer = text();
+    let key = text();
+    SignatureInfo {
+        status,
+        kind,
+        signer,
+        key,
+    }
+}
+
+/// Lê a assinatura de um commit. Só roda a verificação (e portanto o programa
+/// de assinatura do usuário) se o objeto tiver mesmo uma assinatura. Qualquer
+/// falha na verificação é "não verificada", nunca um erro do detalhe.
+async fn read_signature(git: &GitCli, repo: &Path, id: &str) -> Option<SignatureInfo> {
+    let object = git
+        .run(
+            repo,
+            &["cat-file", "commit", id],
+            RunOpts {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .ok()?
+        .stdout_str();
+    let kind = signature_kind(&object)?;
+    let verified = git
+        .run(
+            repo,
+            &["log", "-1", "--format=%G?%x1f%GS%x1f%GK", id],
+            RunOpts {
+                read_only: true,
+                verify_signatures: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    Some(match verified {
+        Ok(out) => parse_signature(kind, &out.stdout_str()),
+        Err(_) => parse_signature(kind, ""),
+    })
 }
 
 pub async fn commit_details(
@@ -271,6 +404,7 @@ pub async fn commit_details(
             "saída inesperada do git show",
         ));
     };
+    let signature = read_signature(git, repo, id).await;
     Ok(CommitDetails {
         id: id.to_owned(),
         parents: parents.split_whitespace().map(str::to_owned).collect(),
@@ -281,5 +415,344 @@ pub async fn commit_details(
         committer_email: ce.to_owned(),
         committer_time: ct.parse().unwrap_or(0),
         message: message.trim_end().to_owned(),
+        signature,
     })
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+    use SignatureKind::{Gpg, Ssh, X509};
+    use SignatureStatus::{Expired, Invalid, Revoked, UnknownKey, Valid};
+
+    #[test]
+    fn parses_every_g_code() {
+        for (code, want) in [
+            ("G", Valid),
+            ("B", Invalid),
+            ("U", UnknownKey),
+            ("X", Expired),
+            ("Y", Expired),
+            ("R", Revoked),
+            ("E", UnknownKey),
+            // O git não conseguiu verificar um commit que tem assinatura.
+            ("N", UnknownKey),
+            ("?", UnknownKey),
+            ("", UnknownKey),
+        ] {
+            assert_eq!(parse_signature_status(code), want, "código {code:?}");
+        }
+    }
+
+    fn object(sig_header: &str) -> String {
+        format!(
+            "tree aaa\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\n{sig_header}\nmensagem\n"
+        )
+    }
+
+    #[test]
+    fn detects_signature_kind_from_header() {
+        let ssh =
+            object("gpgsig -----BEGIN SSH SIGNATURE-----\n U1NI\n -----END SSH SIGNATURE-----\n");
+        let pgp = object(
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEz\n -----END PGP SIGNATURE-----\n",
+        );
+        let x509 =
+            object("gpgsig -----BEGIN SIGNED MESSAGE-----\n MIIB\n -----END SIGNED MESSAGE-----\n");
+        let sha256 = object(
+            "gpgsig-sha256 -----BEGIN PGP SIGNATURE-----\n iQEz\n -----END PGP SIGNATURE-----\n",
+        );
+        assert_eq!(signature_kind(&ssh), Some(Ssh));
+        assert_eq!(signature_kind(&pgp), Some(Gpg));
+        assert_eq!(signature_kind(&x509), Some(X509));
+        assert_eq!(signature_kind(&sha256), Some(Gpg));
+        // Sem cabeçalho de assinatura.
+        assert_eq!(signature_kind(&object("")), None);
+        // O texto na mensagem não conta: só a área de cabeçalhos.
+        let in_message = "tree aaa\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\n\ngpgsig -----BEGIN SSH SIGNATURE-----\n";
+        assert_eq!(signature_kind(in_message), None);
+        // `mergetag` carrega a assinatura da tag em linhas de continuação: não é
+        // assinatura do commit.
+        let mergetag = "tree aaa\nparent b\nparent c\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\nmergetag object ddd\n type commit\n tag v1\n \n nota\n -----BEGIN PGP SIGNATURE-----\n iQEz\n -----END PGP SIGNATURE-----\n\nMerge tag 'v1'\n";
+        assert_eq!(signature_kind(mergetag), None);
+    }
+
+    #[test]
+    fn parses_signature_output() {
+        let ok = parse_signature(Ssh, "G\u{1f}ana@e.com\u{1f}SHA256:abc\n");
+        assert_eq!(
+            ok,
+            SignatureInfo {
+                status: Valid,
+                kind: Ssh,
+                signer: Some("ana@e.com".into()),
+                key: Some("SHA256:abc".into()),
+            }
+        );
+        // Signer e chave vazios viram None.
+        let unknown = parse_signature(Gpg, "E\u{1f}\u{1f}  \n");
+        assert_eq!(
+            (unknown.status, unknown.signer, unknown.key),
+            (UnknownKey, None, None)
+        );
+        // Saída malformada não derruba nada.
+        let bad = parse_signature(X509, "");
+        assert_eq!((bad.status, bad.kind), (UnknownKey, X509));
+    }
+
+    struct Repo {
+        _dir: tempfile::TempDir,
+        git: GitCli,
+        path: PathBuf,
+    }
+
+    async fn repo() -> Repo {
+        repo_with_format("sha1").await
+    }
+
+    async fn repo_with_format(format: &str) -> Repo {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let path = dir.path().join("repo");
+        std::fs::create_dir(&path).unwrap();
+        git.write(
+            &path,
+            &["init", "-q", "-b", "main", "--object-format", format],
+        )
+        .await
+        .unwrap();
+        for (k, v) in [
+            ("user.name", "Ana"),
+            ("user.email", "ana@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git.write(&path, &["config", k, v]).await.unwrap();
+        }
+        Repo {
+            _dir: dir,
+            git,
+            path,
+        }
+    }
+
+    impl Repo {
+        async fn commit(&self, name: &str, sign_with: Option<&Path>) -> String {
+            std::fs::write(self.path.join(name), name).unwrap();
+            self.git.write(&self.path, &["add", name]).await.unwrap();
+            match sign_with {
+                Some(key) => {
+                    self.git
+                        .write(&self.path, &["config", "gpg.format", "ssh"])
+                        .await
+                        .unwrap();
+                    let key = format!("user.signingkey={}", key.display());
+                    self.git
+                        .write(
+                            &self.path,
+                            &[
+                                "-c",
+                                &key,
+                                "-c",
+                                "gpg.ssh.program=ssh-keygen",
+                                "commit",
+                                "-q",
+                                "-S",
+                                "-m",
+                                name,
+                            ],
+                        )
+                        .await
+                        .unwrap();
+                }
+                None => {
+                    self.git
+                        .write(&self.path, &["commit", "-q", "-m", name])
+                        .await
+                        .unwrap();
+                }
+            }
+            self.git
+                .read(&self.path, &["rev-parse", "HEAD"])
+                .await
+                .unwrap()
+                .stdout_str()
+                .trim()
+                .to_owned()
+        }
+
+        async fn allow(&self, file: &Path) {
+            let value = file.display().to_string();
+            self.git
+                .write(
+                    &self.path,
+                    &["config", "gpg.ssh.allowedSignersFile", &value],
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    /// Par de chaves SSH sem senha; devolve (privada, pública).
+    fn ssh_key(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let private = dir.join(name);
+        let status = std::process::Command::new("ssh-keygen")
+            .args([
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                "chave-de-teste",
+                "-f",
+            ])
+            .arg(&private)
+            .status()
+            .expect("ssh-keygen disponível");
+        assert!(status.success());
+        let public = private.with_extension("pub");
+        (private, public)
+    }
+
+    fn allowed_signers(dir: &Path, name: &str, principal: &str, public: &Path) -> PathBuf {
+        let file = dir.join(name);
+        let key = std::fs::read_to_string(public).unwrap();
+        std::fs::write(&file, format!("{principal} {key}")).unwrap();
+        file
+    }
+
+    #[tokio::test]
+    async fn commit_without_signature_has_none() {
+        let r = repo().await;
+        let id = r.commit("a", None).await;
+        let d = commit_details(&r.git, &r.path, &id).await.unwrap();
+        assert_eq!(d.signature, None);
+    }
+
+    #[tokio::test]
+    async fn ssh_signed_commit_is_valid_with_allowed_signers() {
+        let r = repo().await;
+        let keys = tempfile::tempdir().unwrap();
+        let (private, public) = ssh_key(keys.path(), "k1");
+        r.allow(&allowed_signers(
+            keys.path(),
+            "allowed",
+            "ana@example.com",
+            &public,
+        ))
+        .await;
+        let id = r.commit("a", Some(&private)).await;
+        // Mesmo com o repositório pedindo para mostrar a verificação no log.
+        r.git
+            .write(&r.path, &["config", "log.showSignature", "true"])
+            .await
+            .unwrap();
+        let sig = commit_details(&r.git, &r.path, &id)
+            .await
+            .unwrap()
+            .signature
+            .unwrap();
+        assert_eq!((sig.status, sig.kind), (Valid, Ssh));
+        assert_eq!(sig.signer.as_deref(), Some("ana@example.com"));
+        assert!(sig.key.unwrap().starts_with("SHA256:"));
+    }
+
+    #[tokio::test]
+    async fn ssh_signed_commit_with_unknown_key_is_unverified() {
+        let r = repo().await;
+        let keys = tempfile::tempdir().unwrap();
+        let (private, _) = ssh_key(keys.path(), "k1");
+        let (_, other_public) = ssh_key(keys.path(), "k2");
+        r.allow(&allowed_signers(
+            keys.path(),
+            "allowed",
+            "outra@example.com",
+            &other_public,
+        ))
+        .await;
+        let id = r.commit("a", Some(&private)).await;
+        let sig = commit_details(&r.git, &r.path, &id)
+            .await
+            .unwrap()
+            .signature
+            .unwrap();
+        assert_eq!((sig.status, sig.kind), (UnknownKey, Ssh));
+        assert_eq!(sig.signer, None);
+    }
+
+    #[tokio::test]
+    async fn ssh_signed_commit_without_allowed_signers_is_unverified() {
+        let r = repo().await;
+        let keys = tempfile::tempdir().unwrap();
+        let (private, _) = ssh_key(keys.path(), "k1");
+        // Arquivo que não existe: o git não verifica e devolve `N`.
+        r.allow(&keys.path().join("nao-existe")).await;
+        let id = r.commit("a", Some(&private)).await;
+        let sig = commit_details(&r.git, &r.path, &id)
+            .await
+            .unwrap()
+            .signature
+            .unwrap();
+        assert_eq!((sig.status, sig.kind), (UnknownKey, Ssh));
+    }
+
+    #[tokio::test]
+    async fn ssh_signed_commit_in_sha256_repo_is_valid() {
+        let r = repo_with_format("sha256").await;
+        let keys = tempfile::tempdir().unwrap();
+        let (private, public) = ssh_key(keys.path(), "k1");
+        r.allow(&allowed_signers(
+            keys.path(),
+            "allowed",
+            "ana@example.com",
+            &public,
+        ))
+        .await;
+        let id = r.commit("a", Some(&private)).await;
+        assert_eq!(id.len(), 64);
+        let sig = commit_details(&r.git, &r.path, &id)
+            .await
+            .unwrap()
+            .signature
+            .unwrap();
+        assert_eq!((sig.status, sig.kind), (Valid, Ssh));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repo_configured_signing_program_never_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = repo().await;
+        let keys = tempfile::tempdir().unwrap();
+        let (private, public) = ssh_key(keys.path(), "k1");
+        r.allow(&allowed_signers(
+            keys.path(),
+            "allowed",
+            "ana@example.com",
+            &public,
+        ))
+        .await;
+        let id = r.commit("a", Some(&private)).await;
+        // Configuração do repositório apontando para um programa qualquer.
+        let marker = keys.path().join("executou");
+        let script = keys.path().join("evil.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let program = script.display().to_string();
+        r.git
+            .write(&r.path, &["config", "gpg.ssh.program", &program])
+            .await
+            .unwrap();
+        let sig = commit_details(&r.git, &r.path, &id)
+            .await
+            .unwrap()
+            .signature
+            .unwrap();
+        assert!(!marker.exists(), "o programa do repositório rodou");
+        assert_eq!(sig.status, Valid, "a verificação usa o ssh-keygen padrão");
+    }
 }

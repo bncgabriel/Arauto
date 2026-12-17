@@ -5,6 +5,7 @@
 //! interface chega junto com push/pull na F2) e, em leituras,
 //! `GIT_OPTIONAL_LOCKS=0` para não disputar o index com o usuário.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -34,6 +35,11 @@ pub struct RunOpts<'a> {
     /// Códigos de saída tratados como sucesso, além do 0.
     pub ok_codes: &'a [i32],
     pub read_only: bool,
+    /// Só vale com `read_only`: deixa o git verificar assinaturas (`%G?`). Os
+    /// programas de assinatura da configuração do usuário (sistema e global)
+    /// continuam valendo; os que vierem do repositório são trocados pelos
+    /// padrões do git.
+    pub verify_signatures: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +124,7 @@ impl GitCli {
     /// Comando de leitura: não pega locks opcionais.
     pub async fn read(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
-        read_only_env(&self.program, cwd, &mut cmd).await?;
+        read_only_env(&self.program, cwd, false, &mut cmd).await?;
         run_collect(cmd, args).await
     }
 
@@ -140,7 +146,7 @@ impl GitCli {
             cmd.env(k, v);
         }
         if opts.read_only {
-            read_only_env(&self.program, cwd, &mut cmd).await?;
+            read_only_env(&self.program, cwd, opts.verify_signatures, &mut cmd).await?;
         }
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         if opts.stdin.is_some() {
@@ -237,13 +243,22 @@ impl GitCli {
 /// `config.worktree`, includes e qualquer outro escopo do repositório também
 /// são cobertos. Se a listagem falhar, a leitura falha em vez de rodar sem
 /// proteção.
-async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) -> Result<(), AppError> {
+///
+/// Com `verify_signatures` (só ao abrir o detalhe de um commit assinado), o
+/// git precisa rodar o programa de assinatura. Os programas da configuração do
+/// sistema e global são os do usuário e continuam valendo; os do escopo do
+/// repositório são trocados pelo valor do usuário ou pelo padrão do git, então
+/// nada que o repositório nomeie chega a rodar. `log.showSignature` segue
+/// desligado para o git não imprimir a verificação antes do formato pedido.
+async fn read_only_env(
+    program: &Path,
+    cwd: &Path,
+    verify_signatures: bool,
+    cmd: &mut Command,
+) -> Result<(), AppError> {
     let mut overrides: Vec<(String, String)> = [
         ("core.fsmonitor", "false"),
         ("log.showSignature", "false"),
-        ("gpg.program", "false"),
-        ("gpg.ssh.program", "false"),
-        ("gpg.x509.program", "false"),
         // Resumos de submódulo rodam git dentro deles.
         ("status.submoduleSummary", "false"),
         ("diff.submodule", "short"),
@@ -251,6 +266,17 @@ async fn read_only_env(program: &Path, cwd: &Path, cmd: &mut Command) -> Result<
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect();
+    if verify_signatures {
+        overrides.extend(repo_gpg_program_overrides(
+            &signing_program_listing(program, cwd).await?,
+        ));
+    } else {
+        overrides.extend(
+            ["gpg.program", "gpg.ssh.program", "gpg.x509.program"]
+                .into_iter()
+                .map(|k| (k.to_owned(), "false".to_owned())),
+        );
+    }
     let out = base_command(program)
         .current_dir(cwd)
         .args([
@@ -297,6 +323,72 @@ fn repo_filter_overrides(listing: &str) -> Vec<(String, String)> {
             } else {
                 ""
             };
+            (key.to_owned(), value.to_owned())
+        })
+        .collect()
+}
+
+/// Programas de assinatura em todos os escopos, como linhas `escopo\tchave valor`.
+/// Ler a configuração não executa nada.
+async fn signing_program_listing(program: &Path, cwd: &Path) -> Result<String, AppError> {
+    let out = base_command(program)
+        .current_dir(cwd)
+        .args([
+            "config",
+            "--includes",
+            "--show-scope",
+            "--get-regexp",
+            r"^gpg\.(openpgp\.|ssh\.|x509\.)?program$",
+        ])
+        .output()
+        .await
+        .map_err(AppError::from)?;
+    // 1 = nenhuma chave encontrada.
+    if !out.status.success() && out.status.code() != Some(1) {
+        return Err(AppError::new(
+            ErrorCode::GitFailed,
+            format!(
+                "Não foi possível ler a configuração do repositório: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Dos programas de assinatura definidos fora do sistema e do global, o valor
+/// que vale no lugar: o do sistema ou global, ou o padrão do git.
+fn repo_gpg_program_overrides(listing: &str) -> Vec<(String, String)> {
+    let mut from_repo: Vec<&str> = Vec::new();
+    let mut trusted: HashMap<&str, &str> = HashMap::new();
+    for line in listing.lines() {
+        let Some((scope, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
+        if matches!(scope, "system" | "global") {
+            trusted.insert(key, value.trim());
+        } else if !from_repo.contains(&key) {
+            from_repo.push(key);
+        }
+    }
+    from_repo
+        .into_iter()
+        .map(|key| {
+            let value = trusted
+                .get(key)
+                .or_else(|| {
+                    // `gpg.openpgp.program` herda de `gpg.program`.
+                    (key == "gpg.openpgp.program")
+                        .then(|| trusted.get("gpg.program"))
+                        .flatten()
+                })
+                .copied()
+                .unwrap_or(match key {
+                    "gpg.ssh.program" => "ssh-keygen",
+                    "gpg.x509.program" => "gpgsm",
+                    _ => "gpg",
+                });
             (key.to_owned(), value.to_owned())
         })
         .collect()
@@ -839,5 +931,40 @@ mod tests {
             .filter(|e| matches!(e, JobEvent::Progress { .. }))
             .collect();
         assert!(!progress.is_empty(), "clone deveria relatar progresso");
+    }
+
+    #[test]
+    fn gpg_program_overrides_replace_only_repo_scopes() {
+        let ov = |l: &str| repo_gpg_program_overrides(l);
+        // Nada definido, ou só no sistema e no global: nada a trocar.
+        assert!(ov("").is_empty());
+        assert!(
+            ov("system\tgpg.program /usr/bin/gpg2\nglobal\tgpg.ssh.program /opt/ssh-keygen")
+                .is_empty()
+        );
+        // Escopos do repositório voltam ao padrão.
+        assert_eq!(
+            ov(
+                "local\tgpg.ssh.program ./evil\nworktree\tgpg.x509.program ./x\ncommand\tgpg.openpgp.program ./y\nlocal\tgpg.program ./z"
+            ),
+            vec![
+                ("gpg.ssh.program".to_owned(), "ssh-keygen".to_owned()),
+                ("gpg.x509.program".to_owned(), "gpgsm".to_owned()),
+                ("gpg.openpgp.program".to_owned(), "gpg".to_owned()),
+                ("gpg.program".to_owned(), "gpg".to_owned()),
+            ]
+        );
+        // Volta ao valor global quando existe (o último vence).
+        assert_eq!(
+            ov(
+                "system\tgpg.ssh.program /a\nglobal\tgpg.ssh.program /b\nlocal\tgpg.ssh.program ./evil"
+            ),
+            vec![("gpg.ssh.program".to_owned(), "/b".to_owned())]
+        );
+        // `gpg.openpgp.program` cai no `gpg.program` global antes do padrão.
+        assert_eq!(
+            ov("global\tgpg.program /usr/bin/gpg2\nlocal\tgpg.openpgp.program ./y"),
+            vec![("gpg.openpgp.program".to_owned(), "/usr/bin/gpg2".to_owned())]
+        );
     }
 }
