@@ -3,18 +3,22 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   linkedSignal,
   resource,
   signal,
+  untracked,
 } from '@angular/core';
 
 import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { CommitData, lineCounts } from '../../core/repo/commit-data';
-import { RepoStore } from '../../core/repo/repo.store';
+import { RepoStore, type SelectedChange } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 import { BlameView } from './blame-view';
+import { canEditChange } from '../editor/edit-buffer';
+import { FileEditor } from '../editor/file-editor';
 import { DiffView, type HunkRequest } from './diff-view';
 import { FileHistory } from './file-history';
 import { LfsSupport } from './lfs-support';
@@ -45,7 +49,7 @@ export type DiffTab = 'diff' | 'file' | 'blame' | 'history';
  */
 @Component({
   selector: 'app-diff-panel',
-  imports: [DiffView, BlameView, FileHistory, NgTemplateOutlet, ImageDiff],
+  imports: [DiffView, BlameView, FileHistory, NgTemplateOutlet, ImageDiff, FileEditor],
   templateUrl: './diff-panel.html',
   styleUrl: './diff-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,6 +59,30 @@ export type DiffTab = 'diff' | 'file' | 'blame' | 'history';
   },
 })
 export class DiffPanel {
+  constructor() {
+    // Outro arquivo selecionado enquanto edita: sem alterações, só sai do editor;
+    // com alterações, pergunta e, se a pessoa quiser continuar, volta ao arquivo editado.
+    effect(() => {
+      const sel = this.store.selectedChange();
+      const repo = this.openRepoId();
+      const commit = this.store.selectedCommit();
+      untracked(() => {
+        const ed = this.editing();
+        if (!ed) return;
+        if (repo !== ed.repo) {
+          this.editing.set(undefined);
+          this.editorDirty.set(false);
+        } else if (sel?.path !== ed.path || commit) {
+          void this.leaveEditor().then((left) => {
+            if (left) return;
+            this.store.selectedChange.set(ed.selection);
+            this.store.selectedCommit.set(undefined);
+          });
+        }
+      });
+    });
+  }
+
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   private readonly commit = inject(CommitData);
@@ -82,6 +110,22 @@ export class DiffPanel {
     return sel ? { path: sel.path, commit: undefined } : undefined;
   });
 
+  /** Arquivo aberto no editor (só da árvore de trabalho), com a seleção de onde veio. */
+  protected readonly editing = signal<
+    { repo: number; path: string; selection: SelectedChange } | undefined
+  >(undefined);
+  protected readonly editorDirty = signal(false);
+  /** Sobe a cada salvamento, para o diff recarregar mesmo com o status igual. */
+  private readonly saves = signal(0);
+
+  /** Mostra "Editar": arquivo da árvore de trabalho, fora do stage (é o que o editor altera). */
+  protected readonly canEdit = computed(() => {
+    const sel = this.store.selectedChange();
+    if (this.store.selectedCommit() || !sel || sel.staged) return false;
+    const file = this.store.status()?.working.files.find((f) => f.path === sel.path);
+    return canEditChange(file);
+  });
+
   /** Id do repositório, sem depender da troca do resumo a cada atualização do grafo. */
   private readonly openRepoId = computed(() => this.store.repo()?.id);
 
@@ -92,6 +136,7 @@ export class DiffPanel {
       // Recarrega quando o status muda (o diff pode ter mudado junto); o
       // status só é trocado quando muda de fato.
       this.store.status();
+      this.saves();
       return repo !== undefined && sel ? { repo, ...sel } : undefined;
     },
     loader: ({ params }) => this.ipc.call('file_diff', params),
@@ -206,7 +251,49 @@ export class DiffPanel {
     void this.store.reveal(sha);
   }
 
+  protected startEdit(): void {
+    const selection = this.store.selectedChange();
+    const repo = this.openRepoId();
+    if (!selection || repo === undefined) return;
+    this.editorDirty.set(false);
+    this.editing.set({ repo, path: selection.path, selection });
+  }
+
+  /** Sai do editor; com alterações não salvas, pergunta antes. */
+  protected async leaveEditor(): Promise<boolean> {
+    if (!this.editing()) return true;
+    if (
+      this.editorDirty() &&
+      !(await this.dialogs.confirm(
+        'Descartar alterações?',
+        'O arquivo tem alterações que não foram salvas.',
+        'Descartar',
+        true,
+      ))
+    ) {
+      return false;
+    }
+    this.editing.set(undefined);
+    this.editorDirty.set(false);
+    return true;
+  }
+
+  protected onSaved(): void {
+    this.saves.update((n) => n + 1);
+    void this.store.reloadStatus();
+  }
+
   protected close(): void {
+    if (this.editing()) {
+      void this.leaveEditor().then((left) => {
+        if (left) this.closeSelection();
+      });
+      return;
+    }
+    this.closeSelection();
+  }
+
+  private closeSelection(): void {
     if (this.store.selectedCommit()) this.store.selectedCommitFile.set(undefined);
     else this.store.selectedChange.set(undefined);
   }

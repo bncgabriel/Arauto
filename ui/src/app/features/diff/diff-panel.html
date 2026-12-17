@@ -34,7 +34,7 @@
         class="tab"
         [class.active]="tab() === t.id"
         [attr.aria-selected]="tab() === t.id"
-        [disabled]="!target()"
+        [disabled]="!target() || !!editing()"
         (click)="tab.set(t.id)"
       >
         {{ t.label }}
@@ -42,7 +42,7 @@
     }
   </div>
   <span class="spacer"></span>
-  @if (tab() === 'diff' || tab() === 'history') {
+  @if (!editing() && (tab() === 'diff' || tab() === 'history')) {
     <div class="segmented" role="group" aria-label="Modo do diff">
       <button
         type="button"
@@ -67,13 +67,24 @@
   </button>
 </div>
 
-@if (tab() !== 'diff' && target(); as t) {
+@if (editing(); as ed) {
+  <app-file-editor
+    [repo]="ed.repo"
+    [path]="ed.path"
+    (saved)="onSaved()"
+    (dirtyChange)="editorDirty.set($event)"
+    (closeRequest)="leaveEditor()"
+  />
+} @else if (tab() !== 'diff' && target(); as t) {
   <div class="file">
     <span class="path mono" [title]="t.path">{{ t.path }}</span>
     <span class="note">{{
       t.commit ? 'no commit ' + t.commit.slice(0, 7) : 'na árvore de trabalho'
     }}</span>
     <ng-container [ngTemplateOutlet]="lfsBar" />
+    @if (canEdit()) {
+      <button type="button" class="small" (click)="startEdit()">Editar</button>
+    }
   </div>
   <div class="body">
     @switch (tab()) {
@@ -109,6 +120,9 @@
       <span class="note">{{ v.note }}</span>
     }
     <ng-container [ngTemplateOutlet]="lfsBar" />
+    @if (canEdit()) {
+      <button type="button" class="small" (click)="startEdit()">Editar</button>
+    }
   </div>
   <div class="body">
     @if (image(); as img) {

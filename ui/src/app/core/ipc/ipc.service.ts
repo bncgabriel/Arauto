@@ -139,6 +139,8 @@ interface Commands {
   commit_settings: { args: R; result: CommitSettings };
   conflict_file: { args: R & { path: string }; result: string };
   merge_preview: { args: R & { ours: string; theirs: string }; result: MergePreview };
+  read_worktree_file: { args: R & { path: string }; result: string };
+  write_worktree_file: { args: R & { path: string; contents: string }; result: void };
   rebase_plan: { args: R & { onto: string }; result: PlanCommit[] };
   rebase_interactive: { args: R & { onto: string; steps: RebaseStep[] }; result: void };
   resolve_conflict: { args: R & { path: string; content: string }; result: void };

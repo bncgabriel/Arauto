@@ -15,6 +15,7 @@ pub mod submodule;
 pub mod undo;
 pub mod version;
 pub mod worktree;
+pub mod worktree_file;
 
 pub use cli::{Askpass, AskpassRuns, GitCli, GitOutput, RunOpts};
 pub use read::{History, RefTip, open_repo};

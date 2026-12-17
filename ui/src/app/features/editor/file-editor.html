@@ -1,0 +1,20 @@
+<div class="head">
+  <span class="path mono" [title]="path()">{{ path() }}</span>
+  @if (dirty()) {
+    <span class="state dirty">Alterações não salvas</span>
+  } @else if (justSaved()) {
+    <span class="state">Salvo</span>
+  }
+  <span class="spacer"></span>
+  <button type="button" class="primary small" [disabled]="!canSave()" (click)="save()">
+    {{ saving() ? 'Salvando…' : 'Salvar' }}
+  </button>
+  <button type="button" class="small" (click)="requestClose()">Fechar editor</button>
+</div>
+@if (error(); as e) {
+  <p class="error" role="alert">{{ e }}</p>
+}
+@if (loading()) {
+  <p class="hint">Abrindo o arquivo…</p>
+}
+<div class="host" #host [hidden]="loading() || !buffer()"></div>
