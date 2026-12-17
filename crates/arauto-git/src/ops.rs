@@ -295,6 +295,92 @@ pub async fn merge(git: &GitCli, repo: &Path, rev: &str) -> Result<(), AppError>
         .map(drop)
 }
 
+/// Resultado de [`merge_preview`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct MergePreview {
+    /// O merge entra sem conflito. Sempre `false` quando `unknown`.
+    pub clean: bool,
+    /// Arquivos que vão conflitar, sem repetição, na ordem do git. Vazio
+    /// quando `clean` ou `unknown`.
+    pub conflicts: Vec<String>,
+    /// Git anterior ao 2.38: não dá para prever. A interface não avisa nada.
+    pub unknown: bool,
+}
+
+/// Primeira versão do git com `merge-tree --write-tree`.
+const MERGE_TREE_WRITE_TREE: crate::GitVersion = crate::GitVersion {
+    major: 2,
+    minor: 38,
+    patch: 0,
+};
+
+/// Prevê o merge de `theirs` em `ours` sem tocar na árvore de trabalho nem no
+/// índice (`git merge-tree --write-tree`). Só podem nascer objetos soltos.
+/// Antes do git 2.38 não dá para prever: devolve `unknown`.
+pub async fn merge_preview(
+    git: &GitCli,
+    repo: &Path,
+    ours: &str,
+    theirs: &str,
+) -> Result<MergePreview, AppError> {
+    let (ours, theirs) = (arg(ours)?, arg(theirs)?);
+    if git.version() < MERGE_TREE_WRITE_TREE {
+        return Ok(MergePreview {
+            unknown: true,
+            ..MergePreview::default()
+        });
+    }
+    // `merge-tree` também sai com 1 para ref inexistente: resolve antes, e
+    // usa os mesmos commits na previsão.
+    let mut ids = Vec::with_capacity(2);
+    for rev in [ours, theirs] {
+        let spec = format!("{rev}^{{commit}}");
+        let out = git
+            .read(repo, &["rev-parse", "--verify", "--quiet", &spec])
+            .await
+            .map_err(|_| {
+                AppError::new(
+                    ErrorCode::GitFailed,
+                    format!("Revisão não encontrada: {rev}"),
+                )
+            })?;
+        ids.push(out.stdout_str().trim().to_owned());
+    }
+    let out = git
+        .run(
+            repo,
+            &[
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                "-z",
+                &ids[0],
+                &ids[1],
+            ],
+            RunOpts {
+                ok_codes: &[1],
+                read_only: true,
+                ..RunOpts::default()
+            },
+        )
+        .await?;
+    // `<árvore>\0` e, em conflito, cada arquivo terminado em `\0`.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut conflicts: Vec<String> = Vec::new();
+    for name in text.split('\0').skip(1).filter(|n| !n.is_empty()) {
+        if !conflicts.iter().any(|c| c == name) {
+            conflicts.push(name.to_owned());
+        }
+    }
+    Ok(MergePreview {
+        clean: conflicts.is_empty(),
+        conflicts,
+        unknown: false,
+    })
+}
+
 /// Merge de `source` em `target`, como ao arrastar uma branch sobre outra.
 /// Troca para `target` antes, se preciso, mas só com a árvore de trabalho
 /// limpa: levar alterações não commitadas para outra branch e misturá-las a

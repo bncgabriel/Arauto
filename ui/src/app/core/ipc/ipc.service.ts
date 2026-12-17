@@ -25,6 +25,7 @@ import type { MyWork } from './bindings/MyWork';
 import type { Comparison } from './bindings/Comparison';
 import type { CreatedPull } from './bindings/CreatedPull';
 import type { MergeMethod } from './bindings/MergeMethod';
+import type { MergePreview } from './bindings/MergePreview';
 import type { NewPull } from './bindings/NewPull';
 import type { PullOptions } from './bindings/PullOptions';
 import type { PullRequest } from './bindings/PullRequest';
@@ -126,6 +127,7 @@ interface Commands {
   };
   commit_settings: { args: R; result: CommitSettings };
   conflict_file: { args: R & { path: string }; result: string };
+  merge_preview: { args: R & { ours: string; theirs: string }; result: MergePreview };
   rebase_plan: { args: R & { onto: string }; result: PlanCommit[] };
   rebase_interactive: { args: R & { onto: string; steps: RebaseStep[] }; result: void };
   resolve_conflict: { args: R & { path: string; content: string }; result: void };

@@ -85,6 +85,15 @@
         >
           <span class="dot" [style.background]="dot(r.name)"></span>
           <span class="label">{{ r.name }}</span>
+          @if (conflictsWithRemote(r.name).length) {
+            <span
+              class="conflict-warn"
+              role="img"
+              [title]="conflictTitle(r)"
+              [attr.aria-label]="conflictTitle(r)"
+              >⚠</span
+            >
+          }
           <span class="track" [class.gone]="r.upstream_gone">
             @if (r.upstream_gone) {
               upstream apagado
