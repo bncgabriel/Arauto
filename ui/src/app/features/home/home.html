@@ -33,10 +33,12 @@
     </button>
   </div>
 
+  <app-favorites />
+
   <div class="columns">
     <section class="recent" aria-label="Recentes">
       <h2 class="section-label">Recentes</h2>
-      @for (r of store.recent(); track r.path) {
+      @for (r of recents(); track r.path) {
         <div class="recent-row">
           <button type="button" class="recent-open" (click)="store.open(r.path)" [title]="r.path">
             <span class="dot" [style.background]="lane(r.name)" aria-hidden="true"></span>
@@ -52,6 +54,16 @@
             @if (r.openedAt) {
               <span class="recent-when">{{ when(r.openedAt) }}</span>
             }
+          </button>
+          <button
+            type="button"
+            class="forget small ghost"
+            aria-pressed="false"
+            [attr.aria-label]="'Favoritar ' + r.name"
+            title="Favoritar"
+            (click)="favorites.toggle(r)"
+          >
+            ☆
           </button>
           <button
             type="button"

@@ -1,0 +1,48 @@
+@if (favorites.favorites().length) {
+  <section class="favorites" aria-label="Favoritos">
+    <h2 class="section-label">Favoritos</h2>
+    @for (f of favorites.favorites(); track f.path) {
+      @let missing = favorites.missing().has(f.path);
+      <div class="fav-row" [class.gone]="missing">
+        <button
+          type="button"
+          class="fav-open"
+          [disabled]="missing"
+          [title]="f.path"
+          (click)="store.open(f.path)"
+        >
+          <span class="dot" [style.background]="lane(f.name)" aria-hidden="true"></span>
+          <span class="fav-text">
+            <span class="fav-name">{{ f.name }}</span>
+            <span class="fav-path"
+              >{{ short(f.path) }}
+              @if (missing) {
+                · <span class="danger-text">Não encontrado no disco</span>
+              }
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          class="star on"
+          aria-pressed="true"
+          [attr.aria-label]="'Desfavoritar ' + f.name"
+          title="Desfavoritar"
+          (click)="favorites.toggle(f)"
+        >
+          ★
+        </button>
+        @if (missing) {
+          <button
+            type="button"
+            class="small ghost"
+            [attr.aria-label]="'Remover ' + f.name + ' dos favoritos'"
+            (click)="remove(f.path)"
+          >
+            Remover
+          </button>
+        }
+      </div>
+    }
+  </section>
+}

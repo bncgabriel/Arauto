@@ -131,6 +131,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_job_rerun,
         fetch_pull,
         forge_my_work,
+        paths_missing,
     ]
 }
 
@@ -865,6 +866,26 @@ mod tests {
         assert_eq!(user_path("~outro/x"), PathBuf::from("~outro/x"));
     }
 
+    #[test]
+    fn paths_missing_lists_only_what_is_not_a_folder() {
+        let base = std::env::temp_dir().join(format!("arauto-favs-{}", std::process::id()));
+        let existe = base.join("existe");
+        std::fs::create_dir_all(&existe).unwrap();
+        let sumiu = base.join("sumiu");
+        let paths = vec![
+            existe.to_string_lossy().into_owned(),
+            sumiu.to_string_lossy().into_owned(),
+        ];
+        let missing = tauri::async_runtime::block_on(paths_missing(paths)).unwrap();
+        assert_eq!(missing, vec![sumiu.to_string_lossy().into_owned()]);
+        assert!(
+            tauri::async_runtime::block_on(paths_missing(vec![]))
+                .unwrap()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[cfg(unix)]
     #[test]
     fn pr_template_ignores_links_out_of_the_repo() {
@@ -1343,4 +1364,21 @@ async fn forge_job_rerun(state: State<'_, AppState>, repo: u32, job: u64) -> Res
 #[tauri::command]
 async fn forge_logout(host: String) -> Result<()> {
     vault(move || crate::secrets::delete(&host)).await
+}
+
+// --- Favoritos ---
+
+/// Dos caminhos dados, os que não são mais pasta (favorito apagado ou movido).
+/// Roda fora da thread principal: `is_dir` numa montagem de rede fora do ar
+/// pode demorar.
+#[tauri::command]
+async fn paths_missing(paths: Vec<String>) -> Result<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|p| !user_path(p).is_dir())
+            .collect()
+    })
+    .await
+    .map_err(internal)
 }
