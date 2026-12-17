@@ -11,8 +11,9 @@ use arauto_forge::{
     AccountRepo, Capabilities, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, Forge,
     ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES, Issue, IssueOptions, IssueState,
     JobLog, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PipelineJob, PipelineRun,
-    Poll, PrComment, PrCommit, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent, forge_for,
-    forge_for_host, login_http_client, parse_remote, unsupported_provider,
+    Poll, PrComment, PrCommit, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent,
+    forge_for_account, forge_for_host, forge_for_host_account, login_http_client, parse_remote,
+    unsupported_provider,
 };
 use arauto_forge::{
     Detector, Instance, InstanceKind, capabilities_for, guess_kind, parse_instance_input,
@@ -1654,7 +1655,9 @@ async fn forge_my_work(host: String) -> Result<MyWork> {
             AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
                 .with_action("Conecte a conta do GitHub")
         })?;
-    forge_for_host(&host, &stored.token)?.my_work().await
+    forge_for_host_account(&host, &stored.token, &stored.login)?
+        .my_work()
+        .await
 }
 
 /// Repositórios da conta conectada ao host, para clonar.
@@ -1667,7 +1670,9 @@ async fn forge_repos(host: String) -> Result<Vec<AccountRepo>> {
             AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
                 .with_action("Conecte a conta do GitHub")
         })?;
-    forge_for_host(&host, &stored.token)?.repos().await
+    forge_for_host_account(&host, &stored.token, &stored.login)?
+        .repos()
+        .await
 }
 
 /// Cliente do provedor do repositório aberto, com a conta do host dele.
@@ -1688,7 +1693,11 @@ async fn repo_client(state: &AppState, repo: u32) -> Result<(Box<dyn Forge>, For
     // `detect_forge` só devolve repositórios de GitHub (github.com, GHE.com ou GHES do cache).
     let remote =
         RemoteRef::new(&forge.host, forge_path(&forge)).with_provider(Some(Provider::GitHub));
-    Ok((forge_for(&remote, &stored.token)?, forge, stored.login))
+    Ok((
+        forge_for_account(&remote, &stored.token, &stored.login)?,
+        forge,
+        stored.login,
+    ))
 }
 
 fn forge_path(f: &ForgeRepo) -> Vec<String> {
@@ -2026,7 +2035,17 @@ async fn forge_job_rerun(state: State<'_, AppState>, repo: u32, job: u64) -> Res
 #[tauri::command]
 async fn forge_logout(host: String) -> Result<()> {
     let forget = host.clone();
+    // O login vem do cofre antes de apagar: o cache HTTP é por conta.
+    let h = host.clone();
+    let login = vault(move || crate::secrets::load(&h))
+        .await
+        .ok()
+        .flatten()
+        .map(|a| a.login);
     vault(move || crate::secrets::delete(&host)).await?;
+    if let Some(login) = login {
+        arauto_forge::clear_account(&arauto_forge::account_id(&forget, &login)).await;
+    }
     // O que a sondagem descobriu sobre o host não precisa sobreviver à conta.
     with_host_cache(move |c| c.forget(&forget)).await;
     Ok(())

@@ -7,6 +7,7 @@ mod detect;
 mod device;
 mod forge;
 mod github;
+mod http_cache;
 pub mod net;
 mod remote;
 mod types;
@@ -18,7 +19,13 @@ pub use detect::{
 pub use device::{
     DeviceCode, DeviceFlow, GITHUB_CLIENT_ID, GITHUB_SCOPES, Poll, http_client as login_http_client,
 };
-pub use forge::{Forge, forge_for, forge_for_host, unsupported_provider};
+pub use forge::{
+    Forge, forge_for, forge_for_account, forge_for_host, forge_for_host_account,
+    unsupported_provider,
+};
 pub use github::GitHub;
+pub use http_cache::{
+    HttpCache, RateLimit, RateLimitSink, RetryPolicy, account_id, clear_account, install,
+};
 pub use remote::{InstanceHost, RemoteRef, parse_instance_input, parse_remote};
 pub use types::*;

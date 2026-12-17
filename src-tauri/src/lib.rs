@@ -19,6 +19,8 @@ pub use state::{AppInfo, AppState, RepoSummary};
 pub const JOB_EVENT: &str = "job://event";
 /// Algo mudou no repositório (`RepoChanged`).
 pub const REPO_CHANGED: &str = "repo://changed";
+/// O limite de requisições da API do provedor foi atingido (`RateLimit`).
+pub const FORGE_RATE_LIMIT: &str = "forge://rate-limit";
 
 /// Modo ajudante de credencial do git (`arauto --git-credential <ação>`).
 pub fn git_credential(action: Option<&str>) -> i32 {
@@ -60,6 +62,24 @@ fn open_trust_store(app: &tauri::AppHandle) -> arauto_store::TrustStore {
         tracing::warn!(error = %e, "lista de repositórios confiáveis indisponível");
         arauto_store::TrustStore::open_in_memory().expect("SQLite em memória")
     })
+}
+
+/// Liga o cache HTTP da API e o aviso de limite. Cache que não abre vira "sem
+/// cache": o aviso de limite continua valendo.
+fn install_http_cache(app: &tauri::AppHandle, dir: &std::path::Path) {
+    let cache = std::fs::create_dir_all(dir)
+        .map_err(Into::into)
+        .and_then(|()| arauto_store::HttpCacheDb::open(&dir.join("http-cache.sqlite")))
+        .map(arauto_forge::HttpCache::new)
+        .map_err(|e: arauto_core::AppError| {
+            tracing::warn!(error = %e, "cache http indisponível");
+        })
+        .ok();
+    let handle = app.clone();
+    let sink: arauto_forge::RateLimitSink = std::sync::Arc::new(move |ev| {
+        let _ = handle.emit(FORGE_RATE_LIMIT, ev);
+    });
+    arauto_forge::install(cache, Some(sink));
 }
 
 pub fn run() {
@@ -143,6 +163,7 @@ pub fn run() {
 
             if let Ok(dir) = app.path().app_data_dir() {
                 commands::set_host_cache_file(dir.join("hosts.sqlite"));
+                install_http_cache(app.handle(), &dir);
             }
             let trust = open_trust_store(app.handle());
             app.manage(AppState::new(git, jobs, trust));
