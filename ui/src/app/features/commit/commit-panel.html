@@ -16,6 +16,12 @@
     }
     <dt>Commit</dt>
     <dd class="mono" [title]="d.id">{{ d.id.slice(0, 7) }}</dd>
+    @if (signature(); as sig) {
+      <dt>Assinatura</dt>
+      <dd>
+        <span class="sig-badge" [class]="sig.tone" [title]="sig.tooltip">{{ sig.label }}</span>
+      </dd>
+    }
     @if (d.parents.length) {
       <dt>{{ d.parents.length > 1 ? 'Pais' : 'Pai' }}</dt>
       <dd class="parents">
