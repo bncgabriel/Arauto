@@ -125,6 +125,8 @@ pub struct GitCli {
     /// Ajudante de credencial do app, usado só nos comandos de rede. Vai
     /// depois dos ajudantes que o usuário já configurou: eles têm prioridade.
     credential_helper: Option<String>,
+    /// Repositório sem confiança: escritas rodam sem hooks nem filtros dele.
+    restricted: bool,
     /// Leva perguntas de senha/passphrase/host do git e do ssh para a interface.
     askpass: Option<Askpass>,
 }
@@ -163,6 +165,7 @@ impl GitCli {
             program,
             version,
             credential_helper: None,
+            restricted: false,
             askpass: None,
         })
     }
@@ -200,6 +203,18 @@ impl GitCli {
         self
     }
 
+    /// Cópia que roda as escritas em modo restrito (repositório sem confiança).
+    pub fn restricted(&self) -> Self {
+        Self {
+            restricted: true,
+            ..self.clone()
+        }
+    }
+
+    pub fn is_restricted(&self) -> bool {
+        self.restricted
+    }
+
     /// Perguntas de credencial dos comandos de rede passam a ir para a interface.
     pub fn with_askpass(mut self, askpass: Option<Askpass>) -> Self {
         self.askpass = askpass;
@@ -209,13 +224,18 @@ impl GitCli {
     /// Comando de leitura: não pega locks opcionais.
     pub async fn read(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
-        read_only_env(&self.program, cwd, false, &mut cmd).await?;
+        let overrides = read_only_overrides(&self.program, cwd, false).await?;
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        set_config_env(&mut cmd, &overrides);
         run_collect(cmd, args).await
     }
 
     /// Comando de escrita sem progresso.
     pub async fn write(&self, cwd: &Path, args: &[&str]) -> Result<GitOutput, AppError> {
-        run_collect(self.command(cwd, args), args).await
+        let mut cmd = self.command(cwd, args);
+        let overrides = self.restricted_config(cwd).await?;
+        set_config_env(&mut cmd, &overrides);
+        run_collect(cmd, args).await
     }
 
     /// Comando com entrada no stdin, variáveis extras e códigos de saída aceitos
@@ -230,9 +250,14 @@ impl GitCli {
         for (k, v) in opts.env {
             cmd.env(k, v);
         }
+        let mut overrides = Vec::new();
         if opts.read_only {
-            read_only_env(&self.program, cwd, opts.verify_signatures, &mut cmd).await?;
+            overrides
+                .extend(read_only_overrides(&self.program, cwd, opts.verify_signatures).await?);
+            cmd.env("GIT_OPTIONAL_LOCKS", "0");
         }
+        overrides.extend(self.restricted_config(cwd).await?);
+        set_config_env(&mut cmd, &overrides);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         if opts.stdin.is_some() {
             cmd.stdin(Stdio::piped());
@@ -265,7 +290,7 @@ impl GitCli {
     ) -> Result<GitOutput, AppError> {
         let mut cmd = self.command(cwd, args);
         let net = arauto_core::net::net();
-        let mut overrides = Vec::new();
+        let mut overrides = self.restricted_config(cwd).await?;
         if let Some(helper) = &self.credential_helper {
             // Configuração de linha de comando é acrescentada à lista de
             // ajudantes, não a substitui.
@@ -273,11 +298,7 @@ impl GitCli {
         }
         // Proxy, certificados e tempo limite das configurações do app.
         overrides.extend(net.git_overrides());
-        cmd.env("GIT_CONFIG_COUNT", overrides.len().to_string());
-        for (i, (k, v)) in overrides.iter().enumerate() {
-            cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
-                .env(format!("GIT_CONFIG_VALUE_{i}"), v);
-        }
+        set_config_env(&mut cmd, &overrides);
         for (k, v) in net.git_env() {
             match v {
                 Some(v) => cmd.env(k, v),
@@ -323,9 +344,24 @@ impl GitCli {
         res
     }
 
+    /// Configuração extra das escritas em modo restrito (vazia no normal).
+    async fn restricted_config(&self, cwd: &Path) -> Result<Vec<(String, String)>, AppError> {
+        if !self.restricted {
+            return Ok(Vec::new());
+        }
+        let filters = filter_listing(&self.program, cwd).await?;
+        let programs = program_listing(&self.program, cwd).await?;
+        Ok(restricted_overrides(&filters, &programs))
+    }
+
     fn command(&self, cwd: &Path, args: &[&str]) -> Command {
         let mut cmd = base_command(&self.program);
-        cmd.current_dir(cwd).args(args);
+        cmd.current_dir(cwd);
+        if self.restricted {
+            cmd.args(restricted_args(args));
+        } else {
+            cmd.args(args);
+        }
         cmd
     }
 }
@@ -349,12 +385,11 @@ impl GitCli {
 /// repositório são trocados pelo valor do usuário ou pelo padrão do git, então
 /// nada que o repositório nomeie chega a rodar. `log.showSignature` segue
 /// desligado para o git não imprimir a verificação antes do formato pedido.
-async fn read_only_env(
+async fn read_only_overrides(
     program: &Path,
     cwd: &Path,
     verify_signatures: bool,
-    cmd: &mut Command,
-) -> Result<(), AppError> {
+) -> Result<Vec<(String, String)>, AppError> {
     let mut overrides: Vec<(String, String)> = [
         ("core.fsmonitor", "false"),
         ("log.showSignature", "false"),
@@ -376,6 +411,12 @@ async fn read_only_env(
                 .map(|k| (k.to_owned(), "false".to_owned())),
         );
     }
+    overrides.extend(repo_filter_overrides(&filter_listing(program, cwd).await?));
+    Ok(overrides)
+}
+
+/// Linhas `escopo\tchave` das chaves de filtro de todos os escopos.
+async fn filter_listing(program: &Path, cwd: &Path) -> Result<String, AppError> {
     let out = base_command(program)
         .current_dir(cwd)
         .args([
@@ -399,14 +440,44 @@ async fn read_only_env(
             ),
         ));
     }
-    overrides.extend(repo_filter_overrides(&String::from_utf8_lossy(&out.stdout)));
-    cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CONFIG_COUNT", overrides.len().to_string());
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `remote.*.uploadpack`/`receivepack` e `core.gitProxy` valem o primeiro
+/// valor encontrado, então a lista `GIT_CONFIG_*` (que vem por último) não
+/// consegue trocá-los. Para o primeiro par, o git aceita a opção de linha de
+/// comando, que vence a configuração; o proxy tem a variável de ambiente.
+fn restricted_args(args: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    if let Some(i) = args.iter().position(|a| !a.starts_with('-')) {
+        let extra = match args[i] {
+            "fetch" | "pull" | "ls-remote" => Some("--upload-pack=git-upload-pack"),
+            "push" => Some("--receive-pack=git-receive-pack"),
+            _ => None,
+        };
+        if let Some(extra) = extra {
+            out.insert(i + 1, extra.to_owned());
+        }
+    }
+    out
+}
+
+/// Uma única lista `GIT_CONFIG_COUNT/KEY/VALUE` por processo: quem monta
+/// várias origens de configuração junta tudo antes de chamar aqui.
+fn set_config_env(cmd: &mut Command, overrides: &[(String, String)]) {
+    if overrides.is_empty() {
+        return;
+    }
+    if let Some((_, proxy)) = overrides.iter().find(|(k, _)| k == "core.gitproxy") {
+        // Só o comando puro; a forma "comando for host" não cabe na variável.
+        let plain = if proxy.contains(" for ") { "" } else { proxy };
+        cmd.env("GIT_PROXY_COMMAND", plain);
+    }
+    cmd.env("GIT_CONFIG_COUNT", overrides.len().to_string());
     for (i, (k, v)) in overrides.iter().enumerate() {
         cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
             .env(format!("GIT_CONFIG_VALUE_{i}"), v);
     }
-    Ok(())
 }
 
 /// De linhas `escopo\tchave`, as chaves de filtro que não vêm do sistema nem da
@@ -425,6 +496,122 @@ fn repo_filter_overrides(listing: &str) -> Vec<(String, String)> {
             (key.to_owned(), value.to_owned())
         })
         .collect()
+}
+
+/// Chaves de configuração das escritas em modo restrito: hooks desligados,
+/// fsmonitor desligado e os filtros do repositório (`filter_listing`, saída de
+/// `config --show-scope --name-only`) e os programas nomeados pela configuração
+/// do repositório (`program_listing`, ver `repo_program_overrides`) trocados
+/// pelos do usuário ou pelos padrões do git.
+fn restricted_overrides(filter_listing: &str, program_listing: &str) -> Vec<(String, String)> {
+    let no_hooks = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut out: Vec<(String, String)> = [
+        ("core.hooksPath", no_hooks),
+        ("core.fsmonitor", "false"),
+        // Entrar em submódulos traria os filtros deles, que a listagem não vê.
+        ("submodule.recurse", "false"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    out.extend(repo_filter_overrides(filter_listing));
+    out.extend(repo_program_overrides(program_listing));
+    out
+}
+
+/// Chaves cujo valor é um programa que o git roda (sem contar as de assinatura,
+/// tratadas por `repo_gpg_program_overrides`), em todos os escopos, como linhas
+/// `escopo\tchave valor`. Ler a configuração não executa nada.
+async fn program_listing(program: &Path, cwd: &Path) -> Result<String, AppError> {
+    let out = base_command(program)
+        .current_dir(cwd)
+        .args([
+            "config",
+            "--includes",
+            "--show-scope",
+            "--get-regexp",
+            r"^(core\.(sshcommand|editor|pager|askpass|gitproxy)|sequence\.editor|diff\.external|diff\..*\.(textconv|command)|merge\..*\.driver|remote\..*\.(uploadpack|receivepack)|credential\.(.*\.)?helper|gpg\.(openpgp\.|ssh\.|x509\.)?program)$",
+        ])
+        .output()
+        .await
+        .map_err(AppError::from)?;
+    // 1 = nenhuma chave encontrada.
+    if !out.status.success() && out.status.code() != Some(1) {
+        return Err(AppError::new(
+            ErrorCode::GitFailed,
+            format!(
+                "Não foi possível ler a configuração do repositório: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Para cada programa que o repositório (escopos fora do sistema e do global)
+/// define, o valor que vale no lugar: o do usuário, ou o padrão do git. Chaves
+/// que o repositório não toca ficam como estão. Listas de ajudantes de
+/// credencial são zeradas (valor vazio) e refeitas só com as do usuário.
+fn repo_program_overrides(listing: &str) -> Vec<(String, String)> {
+    let mut repo_keys: Vec<&str> = Vec::new();
+    let mut user: Vec<(&str, &str)> = Vec::new();
+    let mut gpg_lines: Vec<&str> = Vec::new();
+    for line in listing.lines() {
+        let Some((scope, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
+        if key.starts_with("gpg.") {
+            gpg_lines.push(line);
+        } else if matches!(scope, "system" | "global") {
+            user.push((key, value.trim()));
+        } else if !repo_keys.contains(&key) {
+            repo_keys.push(key);
+        }
+    }
+    let mut out = Vec::new();
+    for key in repo_keys {
+        let mine: Vec<&str> = user
+            .iter()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+            .collect();
+        if is_credential_helper(key) {
+            out.push((key.to_owned(), String::new()));
+            out.extend(mine.into_iter().map(|v| (key.to_owned(), v.to_owned())));
+        } else {
+            let value = mine
+                .last()
+                .map_or_else(|| program_default(key).to_owned(), |v| (*v).to_owned());
+            out.push((key.to_owned(), value));
+        }
+    }
+    out.extend(repo_gpg_program_overrides(&gpg_lines.join("\n")));
+    out
+}
+
+fn is_credential_helper(key: &str) -> bool {
+    key.starts_with("credential.") && key.ends_with(".helper") || key == "credential.helper"
+}
+
+/// Valor que desliga o programa de `key` sem quebrar o comando.
+fn program_default(key: &str) -> &'static str {
+    let var = key.rsplit_once('.').map_or(key, |(_, v)| v);
+    match var {
+        "sshcommand" => "ssh",
+        "editor" => "true",
+        "pager" => "cat",
+        // Sem programa; o git aceita vazio.
+        "askpass" | "gitproxy" => "",
+        // Vazio quebra o diff; `true` não imprime nada e sai com sucesso.
+        "external" | "command" => "true",
+        // `cat` não converte nada.
+        "textconv" => "cat",
+        "driver" => "false",
+        "uploadpack" => "git-upload-pack",
+        "receivepack" => "git-receive-pack",
+        _ => "",
+    }
 }
 
 /// Programas de assinatura em todos os escopos, como linhas `escopo\tchave valor`.
@@ -816,6 +1003,19 @@ mod tests {
     }
 
     #[test]
+    fn restricted_config_lists_hooks_fsmonitor_and_repo_filters() {
+        let got = restricted_overrides("global\tfilter.lfs.clean\nlocal\tfilter.a.smudge\n", "");
+        let has = |k: &str, v: &str| got.iter().any(|(a, b)| a == k && b == v);
+        assert!(has(
+            "core.hooksPath",
+            if cfg!(windows) { "NUL" } else { "/dev/null" }
+        ));
+        assert!(has("core.fsmonitor", "false"));
+        assert!(has("filter.a.smudge", ""));
+        assert!(!got.iter().any(|(k, _)| k == "filter.lfs.clean"));
+    }
+
+    #[test]
     fn filter_overrides_skip_system_and_global() {
         let got = repo_filter_overrides(
             "global\tfilter.lfs.clean\nlocal\tfilter.a.clean\nworktree\tfilter.b.required\nsystem\tfilter.c.smudge\n",
@@ -1171,3 +1371,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "restricted_programs_tests.rs"]
+mod restricted_programs_tests;

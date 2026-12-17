@@ -17,6 +17,7 @@ import { AccountsStore } from './core/forge/accounts.store';
 import { AvatarCache, initials } from './core/graph/avatars';
 import { JobsStore } from './core/jobs/jobs.store';
 import { AutoFetch } from './core/repo/auto-fetch';
+import { TrustStore } from './core/repo/trust.store';
 import { RepoStore } from './core/repo/repo.store';
 import { undoLabel } from './core/repo/undo-label';
 import { DialogHost } from './core/ui/dialog-host/dialog-host';
@@ -111,6 +112,7 @@ export class App {
   protected readonly settings = inject(SettingsStore);
   private readonly autoFetch = inject(AutoFetch);
   private readonly network = inject(NetworkSettings);
+  protected readonly trust = inject(TrustStore);
 
   protected readonly inTauri = this.ipc.available;
   protected readonly info = resource({
@@ -477,6 +479,11 @@ export class App {
       startLabel: branch ? `HEAD (${branch})` : 'HEAD',
       type,
     });
+  }
+
+  protected async trustOpenRepo(): Promise<void> {
+    const r = this.store.repo();
+    if (r) await this.trust.trust(r.path);
   }
 
   protected connectGitHub(): Promise<boolean> {

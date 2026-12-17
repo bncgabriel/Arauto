@@ -14,6 +14,8 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { AccountsStore } from '../../core/forge/accounts.store';
 import { AvatarCache } from '../../core/graph/avatars';
 import { RepoStore } from '../../core/repo/repo.store';
+import { TrustStore } from '../../core/repo/trust.store';
+import { trustedEntry } from '../../core/repo/trust';
 import {
   ACCENTS,
   applyPattern,
@@ -32,7 +34,15 @@ import { ProfilesSettings } from './profiles-settings';
 import { NetworkSettingsSection } from './network-settings';
 
 export type SettingsSection =
-  'geral' | 'contas' | 'perfis' | 'git' | 'branches' | 'aparencia' | 'atalhos' | 'rede';
+  | 'geral'
+  | 'contas'
+  | 'perfis'
+  | 'git'
+  | 'branches'
+  | 'aparencia'
+  | 'atalhos'
+  | 'rede'
+  | 'confianca';
 
 const SHORTCUTS: [string, string][] = [
   ['Ctrl K', 'Buscar e comandos (command palette)'],
@@ -63,6 +73,12 @@ export class SettingsPage {
   protected readonly accounts = inject(AccountsStore);
   protected readonly avatars = inject(AvatarCache);
   private readonly store = inject(RepoStore);
+  protected readonly trust = inject(TrustStore);
+  protected readonly entry = trustedEntry;
+
+  constructor() {
+    void this.trust.load();
+  }
 
   readonly section = model<SettingsSection>('branches');
   readonly version = input<string>();
@@ -78,6 +94,7 @@ export class SettingsPage {
     ['aparencia', 'Aparência e idioma'],
     ['atalhos', 'Atalhos'],
     ['rede', 'Rede e certificados'],
+    ['confianca', 'Repositórios confiáveis'],
   ];
 
   protected readonly fetchIntervals = [1, 5, 10, 15, 30, 60];

@@ -3,4 +3,9 @@
 /**
  * Repositório aberto, como a interface o conhece.
  */
-export type RepoSummary = { id: number, path: string, name: string, total_commits: number, max_width: number, head?: string, };
+export type RepoSummary = { id: number, path: string, name: string, total_commits: number, max_width: number, head?: string, 
+/**
+ * A pessoa confia neste repositório; sem isso ele roda em modo restrito
+ * (sem hooks nem filtros do repositório).
+ */
+trusted: boolean, };

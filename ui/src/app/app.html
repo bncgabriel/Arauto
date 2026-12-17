@@ -435,6 +435,14 @@
       }
     </section>
   }
+  @if (trust.restricted()) {
+    <section class="banner warn" role="status">
+      <strong>Modo restrito: hooks e filtros desligados.</strong>
+      <button type="button" class="small primary" (click)="trustOpenRepo()">
+        Confiar neste repositório
+      </button>
+    </section>
+  }
   @if (pending(); as label) {
     @if (store.view() !== 'conflicts') {
       <section class="banner warn" role="status">

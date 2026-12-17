@@ -68,6 +68,10 @@ interface Commands {
   repo_open: { args: { path: string }; result: RepoSummary };
   repo_close: { args: R; result: void };
   repo_refresh: { args: R; result: RepoSummary };
+  trust_repo: { args: { path: string }; result: void };
+  untrust_repo: { args: { path: string }; result: void };
+  is_trusted: { args: { path: string }; result: boolean };
+  trusted_repos: { args: None; result: string[] };
   repo_init: { args: { path: string; branch?: string }; result: RepoSummary };
   git_setup: { args: None; result: GitSetup };
   repo_config: { args: R; result: ConfigEntry[] };

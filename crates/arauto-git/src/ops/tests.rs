@@ -976,3 +976,163 @@ async fn merge_preview_is_unknown_before_git_2_38() {
         }
     );
 }
+
+/// Hook (ou filtro) de teste: um script que cria o marcador.
+#[cfg(unix)]
+fn marker_script(dir: &Path, name: &str, marker: &Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join(name);
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n{body}", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restricted_commit_does_not_run_pre_commit_hook() {
+    for restricted in [true, false] {
+        let (d, git, p) = setup().await;
+        let marker = d.path().join("hook-rodou");
+        let hook = marker_script(d.path(), "hook.sh", &marker, "exit 0\n");
+        std::fs::copy(&hook, p.join(".git/hooks/pre-commit")).unwrap();
+        let git = if restricted { git.restricted() } else { git };
+        commit_file(&git, &p, "a.txt", "1\n", "com hook").await;
+        assert_eq!(head_subject(&git, &p).await, "com hook");
+        assert_eq!(
+            marker.exists(),
+            !restricted,
+            "restrito={restricted}: o hook pre-commit {}",
+            if restricted { "rodou" } else { "não rodou" }
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restricted_ignores_repo_hooks_path_config() {
+    let (d, git, p) = setup().await;
+    let marker = d.path().join("hook-rodou");
+    let evil = p.join("meus-hooks");
+    std::fs::create_dir(&evil).unwrap();
+    let hook = marker_script(d.path(), "hook.sh", &marker, "exit 0\n");
+    std::fs::copy(&hook, evil.join("pre-commit")).unwrap();
+    git.write(&p, &["config", "core.hooksPath", evil.to_str().unwrap()])
+        .await
+        .unwrap();
+    let git = git.restricted();
+    commit_file(&git, &p, "a.txt", "1\n", "x").await;
+    assert!(!marker.exists(), "o core.hooksPath do repositório valeu");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restricted_stage_does_not_run_clean_filter() {
+    for restricted in [true, false] {
+        let (d, git, p) = setup().await;
+        let marker = d.path().join("filtro-rodou");
+        let script = marker_script(d.path(), "filtro.sh", &marker, "cat\n");
+        std::fs::write(p.join(".gitattributes"), "* filter=meu\n").unwrap();
+        git.write(
+            &p,
+            &["config", "filter.meu.clean", script.to_str().unwrap()],
+        )
+        .await
+        .unwrap();
+        std::fs::write(p.join("a.txt"), "1\n").unwrap();
+        let git = if restricted { git.restricted() } else { git };
+        stage(&git, &p, &["a.txt".to_owned()]).await.unwrap();
+        assert_eq!(
+            marker.exists(),
+            !restricted,
+            "restrito={restricted}: filtro clean"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restricted_checkout_does_not_run_smudge_filter() {
+    for restricted in [true, false] {
+        let (d, git, p) = setup().await;
+        std::fs::write(p.join(".gitattributes"), "* filter=meu\n").unwrap();
+        commit_file(&git, &p, "a.txt", "1\n", "base").await;
+        git.write(&p, &["add", ".gitattributes"]).await.unwrap();
+        commit(&git, &p, "attrs", false, None, true, None)
+            .await
+            .unwrap();
+        create_branch(&git, &p, "outra", "HEAD", false)
+            .await
+            .unwrap();
+        commit_file(&git, &p, "a.txt", "2\n", "muda").await;
+        let marker = d.path().join("filtro-rodou");
+        let script = marker_script(d.path(), "filtro.sh", &marker, "cat\n");
+        git.write(
+            &p,
+            &["config", "filter.meu.smudge", script.to_str().unwrap()],
+        )
+        .await
+        .unwrap();
+        let git = if restricted { git.restricted() } else { git };
+        checkout(&git, &p, "outra").await.unwrap();
+        assert_eq!(
+            marker.exists(),
+            !restricted,
+            "restrito={restricted}: filtro smudge"
+        );
+    }
+}
+
+#[tokio::test]
+async fn restricted_leaves_normal_commit_working() {
+    let (_d, git, p) = setup().await;
+    let git = git.restricted();
+    assert!(git.is_restricted());
+    commit_file(&git, &p, "a.txt", "olá\n", "primeiro").await;
+    commit_file(&git, &p, "b.txt", "2\n", "segundo").await;
+    assert_eq!(head_subject(&git, &p).await, "segundo");
+    create_branch(&git, &p, "x", "HEAD", true).await.unwrap();
+    checkout(&git, &p, "main").await.unwrap();
+    assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "olá\n");
+}
+
+/// Em `run_job` a configuração restrita convive com a de rede: o `pre-push`
+/// não roda e o push funciona.
+#[cfg(unix)]
+#[tokio::test]
+async fn restricted_push_does_not_run_pre_push_hook() {
+    let (d, git, p) = setup().await;
+    let bare = d.path().join("remoto.git");
+    git.write(
+        d.path(),
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    git.write(&p, &["remote", "add", "origin", bare.to_str().unwrap()])
+        .await
+        .unwrap();
+    let marker = d.path().join("hook-rodou");
+    let hook = marker_script(d.path(), "hook.sh", &marker, "exit 0\n");
+    std::fs::copy(&hook, p.join(".git/hooks/pre-push")).unwrap();
+    commit_file(&git, &p, "a.txt", "1\n", "base").await;
+    let git = git.restricted();
+    let q = JobQueue::new();
+    let (g, pp) = (git.clone(), p.clone());
+    q.submit("repo", JobKind::Write, "push", move |ctx| async move {
+        push(&g, &pp, "main", Some("origin"), false, &ctx).await
+    })
+    .1
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!marker.exists(), "o pre-push rodou em modo restrito");
+    let remote_head = git
+        .read(&bare, &["log", "-1", "--format=%s", "main"])
+        .await
+        .unwrap();
+    assert_eq!(remote_head.stdout_str().trim(), "base");
+}

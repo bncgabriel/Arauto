@@ -472,6 +472,30 @@
     @case ('rede') {
       <app-network-settings class="sub" />
     }
+    @case ('confianca') {
+      <header>
+        <h1>Repositórios confiáveis</h1>
+        <span class="muted"
+          >Nos demais, o Arauto não roda hooks nem filtros definidos no repositório. Os clonados ou
+          criados por ele já entram aqui.</span
+        >
+      </header>
+      <div class="table">
+        @for (path of trust.list(); track path) {
+          @let e = entry(path);
+          <div class="tr">
+            <span class="grow"
+              >{{ e.name }} <span class="hint mono">{{ e.parent }}</span></span
+            >
+            <button type="button" class="small danger" (click)="trust.untrust(path)">
+              Remover
+            </button>
+          </div>
+        } @empty {
+          <p class="muted">Nenhum repositório confiável ainda.</p>
+        }
+      </div>
+    }
     @case ('atalhos') {
       <header>
         <h1>Atalhos</h1>

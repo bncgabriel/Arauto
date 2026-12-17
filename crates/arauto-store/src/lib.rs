@@ -12,6 +12,9 @@ use std::path::Path;
 use arauto_core::{AppError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod trust;
+pub use trust::TrustStore;
+
 /// Linhas do grafo por bloco gravado.
 pub const CHUNK_ROWS: usize = 4096;
 
