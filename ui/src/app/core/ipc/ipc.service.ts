@@ -6,6 +6,7 @@ import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
 import type { Capabilities } from './bindings/Capabilities';
+import type { AskpassRequest } from './bindings/AskpassRequest';
 import type { CommitIdentity } from './bindings/CommitIdentity';
 import type { CommitSettings } from './bindings/CommitSettings';
 import type { ConfigEntry } from './bindings/ConfigEntry';
@@ -193,12 +194,15 @@ interface Commands {
   pull: { args: R; result: void };
   push: { args: R & { forceWithLease: boolean }; result: void };
   paths_missing: { args: { paths: string[] }; result: string[] };
+  askpass_reply: { args: { id: number; answer: string | null }; result: boolean };
 }
 
 /** Eventos emitidos pelo núcleo Rust: nome → carga. */
 interface Events {
   'job://event': JobEvent;
   'repo://changed': RepoChanged;
+  'askpass://request': AskpassRequest;
+  'askpass://close': number;
 }
 
 export class IpcError extends Error {

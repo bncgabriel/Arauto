@@ -7,5 +7,8 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("--git-credential") {
         std::process::exit(arauto_lib::git_credential(args.get(2).map(String::as_str)));
     }
+    if let Some(code) = arauto_lib::askpass::run_helper() {
+        std::process::exit(code);
+    }
     arauto_lib::run();
 }
