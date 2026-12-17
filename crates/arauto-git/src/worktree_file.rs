@@ -1,6 +1,18 @@
 //! Leitura e escrita de arquivos da árvore de trabalho, para o editor do app.
+//!
+//! No Unix o arquivo é aberto uma única vez, componente a componente a partir
+//! da raiz (`openat` com `O_NOFOLLOW`), e leitura e escrita usam esse mesmo
+//! descritor; assim ninguém consegue trocar uma pasta por um link simbólico
+//! entre a checagem e o uso. Links simbólicos nunca são seguidos, nem os que
+//! apontam para dentro do repositório. A gravação é atômica: arquivo
+//! temporário na mesma pasta já aberta e `renameat` nela.
+//!
+//! No Windows não há equivalente simples de `O_NOFOLLOW`; lá o caminho é
+//! resolvido com `canonicalize` e conferido antes do uso (melhor esforço, com
+//! uma janela de corrida pequena que não foi fechada).
 
-use std::path::{Component, Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path};
 
 use arauto_core::{AppError, ErrorCode};
 
@@ -11,9 +23,20 @@ fn err(msg: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::Io, msg)
 }
 
-/// Caminho real de `rel` dentro de `repo`, ou erro se o caminho sai da
-/// raiz, toca no `.git`, não existe ou não é um arquivo comum.
-fn resolve(repo: &Path, rel: &str) -> Result<PathBuf, AppError> {
+fn too_big() -> AppError {
+    err("Arquivo grande demais para o editor (limite de 5 MB)")
+}
+
+fn not_found(rel: &str) -> AppError {
+    err(format!("O arquivo não existe: {rel}"))
+}
+
+fn symlink_refused() -> AppError {
+    err("Links simbólicos não são abertos no editor")
+}
+
+/// Valida o caminho relativo e devolve seus componentes (sem `.`).
+fn components(rel: &str) -> Result<Vec<&OsStr>, AppError> {
     if rel.trim().is_empty() {
         return Err(err("Caminho vazio"));
     }
@@ -26,46 +49,41 @@ fn resolve(repo: &Path, rel: &str) -> Result<PathBuf, AppError> {
     {
         return Err(err("O caminho precisa ser relativo ao repositório"));
     }
+    let mut out = Vec::new();
     for c in Path::new(rel).components() {
         match c {
             Component::Normal(n) if n.eq_ignore_ascii_case(".git") => {
                 return Err(err("Arquivos de dentro do .git não podem ser editados"));
             }
-            Component::Normal(_) | Component::CurDir => {}
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
             _ => return Err(err("O caminho precisa ficar dentro do repositório")),
         }
     }
-    let root = repo.canonicalize().map_err(AppError::from)?;
-    let full = root
-        .join(rel)
-        .canonicalize()
-        .map_err(|_| err(format!("O arquivo não existe: {rel}")))?;
-    let inside = full
-        .strip_prefix(&root)
-        .map_err(|_| err("O caminho precisa ficar dentro do repositório"))?;
-    // Depois de seguir os symlinks: um link para dentro do .git também vale.
-    if inside
-        .components()
-        .any(|c| matches!(c, Component::Normal(n) if n.eq_ignore_ascii_case(".git")))
-    {
-        return Err(err("Arquivos de dentro do .git não podem ser editados"));
+    if out.is_empty() {
+        return Err(err("Caminho vazio"));
     }
-    if !full.is_file() {
-        return Err(err(format!("Não é um arquivo: {rel}")));
-    }
-    Ok(full)
+    Ok(out)
 }
 
-fn too_big() -> AppError {
-    err("Arquivo grande demais para o editor (limite de 5 MB)")
+/// Bytes de `rel`. Falha se for grande demais, ou não for um arquivo comum.
+fn read_bytes(repo: &Path, rel: &str) -> Result<Vec<u8>, AppError> {
+    let comps = components(rel)?;
+    platform::read(repo, &comps, rel)
+}
+
+/// Troca o conteúdo de `rel` por `f(conteúdo atual)`, de forma atômica.
+fn replace(
+    repo: &Path,
+    rel: &str,
+    f: impl FnOnce(&[u8]) -> Result<Vec<u8>, AppError>,
+) -> Result<(), AppError> {
+    let comps = components(rel)?;
+    platform::replace(repo, &comps, rel, f)
 }
 
 pub fn read_worktree_file(repo: &Path, path: &str) -> Result<String, AppError> {
-    let full = resolve(repo, path)?;
-    if std::fs::metadata(&full).map_err(AppError::from)?.len() > MAX_FILE_BYTES {
-        return Err(too_big());
-    }
-    let bytes = std::fs::read(&full).map_err(AppError::from)?;
+    let bytes = read_bytes(repo, path)?;
     if bytes.contains(&0) {
         return Err(err("Arquivo binário: o editor só abre texto"));
     }
@@ -80,20 +98,202 @@ fn uses_crlf(existing: &[u8]) -> bool {
 }
 
 pub fn write_worktree_file(repo: &Path, path: &str, contents: &str) -> Result<(), AppError> {
-    let full = resolve(repo, path)?;
-    let existing = std::fs::read(&full).map_err(AppError::from)?;
-    let text = contents.replace("\r\n", "\n");
-    let out = if uses_crlf(&existing) {
-        text.replace('\n', "\r\n")
-    } else {
-        text
-    };
-    // O limite vale para o que vai ao disco (CRLF aumenta o arquivo).
-    if out.len() as u64 > MAX_FILE_BYTES {
-        return Err(too_big());
+    replace(repo, path, |existing| {
+        let text = contents.replace("\r\n", "\n");
+        let out = if uses_crlf(existing) {
+            text.replace('\n', "\r\n")
+        } else {
+            text
+        };
+        // O limite vale para o que vai ao disco (CRLF aumenta o arquivo).
+        if out.len() as u64 > MAX_FILE_BYTES {
+            return Err(too_big());
+        }
+        Ok(out.into_bytes())
+    })
+}
+
+#[cfg(unix)]
+mod platform {
+    use std::ffi::{OsStr, OsString};
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    use arauto_core::AppError;
+    use rustix::fs::{AtFlags, CWD, Mode, OFlags, openat, renameat, unlinkat};
+    use rustix::io::Errno;
+
+    use super::{MAX_FILE_BYTES, err, not_found, symlink_refused, too_big};
+
+    fn open_err(e: Errno, rel: &str) -> AppError {
+        match e {
+            Errno::NOENT => not_found(rel),
+            Errno::LOOP | Errno::NOTDIR => symlink_refused(),
+            e => err(format!("Não foi possível abrir {rel}: {e}")),
+        }
     }
-    // No lugar, sem arquivo temporário: mantém permissões e symlinks internos.
-    std::fs::write(&full, out).map_err(AppError::from)
+
+    /// Pasta que contém o arquivo (aberta por `openat` sem seguir links) e o nome dele.
+    fn open_parent(
+        repo: &Path,
+        comps: &[&OsStr],
+        rel: &str,
+    ) -> Result<(OwnedFd, OsString), AppError> {
+        let (name, dirs) = comps.split_last().expect("componentes não vazios");
+        let mut dir = openat(
+            CWD,
+            repo,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| err(format!("Não foi possível abrir o repositório: {e}")))?;
+        for d in dirs {
+            dir = openat(
+                &dir,
+                *d,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|e| open_err(e, rel))?;
+        }
+        Ok((dir, (*name).to_owned()))
+    }
+
+    /// Abre o arquivo sem seguir link e sem travar em FIFO; confere que é comum e pequeno.
+    fn open_file(dir: &OwnedFd, name: &OsStr, write: bool, rel: &str) -> Result<File, AppError> {
+        let access = if write { OFlags::RDWR } else { OFlags::RDONLY };
+        let fd = openat(
+            dir,
+            name,
+            access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| open_err(e, rel))?;
+        let file = File::from(fd);
+        let meta = file.metadata().map_err(AppError::from)?;
+        if !meta.is_file() {
+            return Err(err(format!("Não é um arquivo: {rel}")));
+        }
+        if meta.len() > MAX_FILE_BYTES {
+            return Err(too_big());
+        }
+        Ok(file)
+    }
+
+    fn read_all(file: &mut File) -> Result<Vec<u8>, AppError> {
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(AppError::from)?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(too_big());
+        }
+        Ok(bytes)
+    }
+
+    pub fn read(repo: &Path, comps: &[&OsStr], rel: &str) -> Result<Vec<u8>, AppError> {
+        let (dir, name) = open_parent(repo, comps, rel)?;
+        read_all(&mut open_file(&dir, &name, false, rel)?)
+    }
+
+    pub fn replace(
+        repo: &Path,
+        comps: &[&OsStr],
+        rel: &str,
+        f: impl FnOnce(&[u8]) -> Result<Vec<u8>, AppError>,
+    ) -> Result<(), AppError> {
+        let (dir, name) = open_parent(repo, comps, rel)?;
+        let mut file = open_file(&dir, &name, true, rel)?;
+        let existing = read_all(&mut file)?;
+        let out = f(&existing)?;
+        let mode = file.metadata().map_err(AppError::from)?.mode() & 0o7777;
+
+        // Temporário na mesma pasta (já aberta), depois `renameat` nela: nunca
+        // aparece um arquivo pela metade e o nome final não é seguido.
+        let tmp = OsString::from(format!(
+            ".arauto-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let fd = openat(
+            &dir,
+            &tmp,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        )
+        .map_err(|e| err(format!("Não foi possível gravar {rel}: {e}")))?;
+        let mut tmp_file = File::from(fd);
+        let written = (|| -> Result<(), AppError> {
+            rustix::fs::fchmod(&tmp_file, Mode::from_raw_mode(mode as _))
+                .map_err(|e| err(format!("Não foi possível gravar {rel}: {e}")))?;
+            tmp_file.write_all(&out).map_err(AppError::from)?;
+            tmp_file.sync_all().map_err(AppError::from)?;
+            renameat(&dir, &tmp, &dir, &name)
+                .map_err(|e| err(format!("Não foi possível gravar {rel}: {e}")))
+        })();
+        if written.is_err() {
+            let _ = unlinkat(&dir, &tmp, AtFlags::empty());
+        }
+        written
+    }
+}
+
+#[cfg(not(unix))]
+mod platform {
+    use std::ffi::OsStr;
+    use std::path::{Component, Path, PathBuf};
+
+    use arauto_core::AppError;
+
+    use super::{MAX_FILE_BYTES, err, not_found, too_big};
+
+    /// Caminho real de `rel`, conferido contra a raiz (melhor esforço).
+    fn resolve(repo: &Path, comps: &[&OsStr], rel: &str) -> Result<PathBuf, AppError> {
+        let root = repo.canonicalize().map_err(AppError::from)?;
+        let full = comps
+            .iter()
+            .fold(root.clone(), |p, c| p.join(c))
+            .canonicalize()
+            .map_err(|_| not_found(rel))?;
+        let inside = full
+            .strip_prefix(&root)
+            .map_err(|_| err("O caminho precisa ficar dentro do repositório"))?;
+        if inside
+            .components()
+            .any(|c| matches!(c, Component::Normal(n) if n.eq_ignore_ascii_case(".git")))
+        {
+            return Err(err("Arquivos de dentro do .git não podem ser editados"));
+        }
+        if !full.is_file() {
+            return Err(err(format!("Não é um arquivo: {rel}")));
+        }
+        Ok(full)
+    }
+
+    pub fn read(repo: &Path, comps: &[&OsStr], rel: &str) -> Result<Vec<u8>, AppError> {
+        let full = resolve(repo, comps, rel)?;
+        if std::fs::metadata(&full).map_err(AppError::from)?.len() > MAX_FILE_BYTES {
+            return Err(too_big());
+        }
+        std::fs::read(&full).map_err(AppError::from)
+    }
+
+    pub fn replace(
+        repo: &Path,
+        comps: &[&OsStr],
+        rel: &str,
+        f: impl FnOnce(&[u8]) -> Result<Vec<u8>, AppError>,
+    ) -> Result<(), AppError> {
+        let full = resolve(repo, comps, rel)?;
+        let existing = read(repo, comps, rel)?;
+        let out = f(&existing)?;
+        std::fs::write(&full, out).map_err(AppError::from)
+    }
 }
 
 #[cfg(test)]
@@ -191,9 +391,68 @@ mod tests {
             "s"
         );
 
-        assert_eq!(read_worktree_file(&r, "ok").unwrap(), "dentro");
-        write_worktree_file(&r, "ok", "novo").unwrap();
-        assert_eq!(disk(&r, "src/real.txt"), b"novo");
+        // Links simbólicos nunca são seguidos, nem os que apontam para dentro.
+        assert!(read_worktree_file(&r, "ok").is_err());
+        assert!(write_worktree_file(&r, "ok", "novo").is_err());
+        assert_eq!(disk(&r, "src/real.txt"), b"dentro");
+        symlink(r.join("src"), r.join("pasta-dentro")).unwrap();
+        assert!(read_worktree_file(&r, "pasta-dentro/real.txt").is_err());
+    }
+
+    /// Corrida: enquanto lê e grava, outra thread troca a pasta `d` por um
+    /// link para fora do repositório e volta. Nada de fora pode ser lido nem mudar.
+    #[cfg(unix)]
+    #[test]
+    fn swapping_directory_for_symlink_never_escapes() {
+        use std::os::unix::fs::symlink;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        let (d, r) = repo();
+        let outside = d.path().join("fora");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("f"), "SEGREDO").unwrap();
+        std::fs::create_dir_all(r.join("d")).unwrap();
+        put(&r, "d/f", b"dentro");
+
+        let stop = AtomicBool::new(false);
+        let (mut leaked, mut changed) = (false, false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::fs::rename(r.join("d"), r.join("d_bak"));
+                    let _ = symlink(&outside, r.join("d"));
+                    let _ = std::fs::remove_file(r.join("d"));
+                    let _ = std::fs::rename(r.join("d_bak"), r.join("d"));
+                }
+            });
+            let end = Instant::now() + Duration::from_millis(2500);
+            while Instant::now() < end && !leaked && !changed {
+                if read_worktree_file(&r, "d/f").is_ok_and(|t| t == "SEGREDO") {
+                    leaked = true;
+                }
+                let _ = write_worktree_file(&r, "d/f", "invasor");
+                if std::fs::read(outside.join("f")).unwrap() != b"SEGREDO" {
+                    changed = true;
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(!leaked, "leu um arquivo de fora do repositório");
+        assert!(!changed, "gravou num arquivo de fora do repositório");
+    }
+
+    #[test]
+    fn write_leaves_no_temporary_file() {
+        let (_d, r) = repo();
+        put(&r, "src/a.txt", b"um\n");
+        write_worktree_file(&r, "src/a.txt", "dois\n").unwrap();
+        assert!(write_worktree_file(&r, "src/a.txt", &"a".repeat(6 << 20)).is_err());
+        let names: Vec<_> = std::fs::read_dir(r.join("src"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["a.txt"]);
     }
 
     #[test]
