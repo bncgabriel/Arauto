@@ -8,7 +8,7 @@ use crate::remote::RemoteRef;
 use crate::types::{
     AccountRepo, Capabilities, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue,
     IssueOptions, IssueState, JobLog, MergeMethod, MyWork, NewIssue, NewPull, PipelineJob,
-    PipelineRun, PrDetails, Provider, PullRequest, ReviewEvent,
+    PipelineRun, PrDetails, PrHead, Provider, PullRequest, ReviewEvent,
 };
 
 /// Um provedor (GitHub, GitLab...) visto pela interface. Os comandos só falam
@@ -87,6 +87,12 @@ pub trait Forge: Send + Sync {
         method: MergeMethod,
         delete_branch: Option<&str>,
     ) -> Result<(), AppError>;
+
+    /// PRs abertos com o CI do commit de topo, para o selo no grafo. Quem não
+    /// tem isso (ainda) devolve vazio e o grafo fica sem selo.
+    async fn pr_heads(&self, _owner: &str, _repo: &str) -> Result<Vec<PrHead>, AppError> {
+        Ok(Vec::new())
+    }
 
     // Pipelines (Actions no GitHub).
     async fn runs(&self, owner: &str, repo: &str) -> Result<Vec<PipelineRun>, AppError>;
@@ -262,6 +268,9 @@ impl Forge for GitHub {
         delete_branch: Option<&str>,
     ) -> Result<(), AppError> {
         GitHub::merge(self, owner, repo, number, method, delete_branch).await
+    }
+    async fn pr_heads(&self, owner: &str, repo: &str) -> Result<Vec<PrHead>, AppError> {
+        GitHub::pr_heads(self, owner, repo).await
     }
     async fn runs(&self, owner: &str, repo: &str) -> Result<Vec<PipelineRun>, AppError> {
         GitHub::runs(self, owner, repo).await

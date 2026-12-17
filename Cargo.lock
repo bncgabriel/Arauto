@@ -109,6 +109,7 @@ dependencies = [
  "arauto-core",
  "arauto-store",
  "async-trait",
+ "futures-util",
  "reqwest",
  "serde",
  "serde_json",

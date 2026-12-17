@@ -92,6 +92,22 @@
               <span class="head-tag">HEAD</span>
             }
           }
+          @for (pr of headsOf(row.id); track pr.number) {
+            @let badge = badgeOf(pr);
+            <button
+              type="button"
+              class="pr-badge"
+              [attr.data-ci]="badge.ci"
+              [title]="badge.title"
+              [attr.aria-label]="badge.aria"
+              (click)="openPr($event, pr)"
+              (keydown.enter)="$event.stopPropagation()"
+              (dblclick)="$event.stopPropagation()"
+            >
+              {{ badge.label }}
+              <span class="ci-dot" aria-hidden="true"></span>
+            </button>
+          }
           <span class="summary" [class.merge]="row.summary.startsWith('Merge ')">{{
             row.summary
           }}</span>
