@@ -32,11 +32,13 @@ import type { CreatedPull } from './bindings/CreatedPull';
 import type { MergeMethod } from './bindings/MergeMethod';
 import type { MergePreview } from './bindings/MergePreview';
 import type { NewPull } from './bindings/NewPull';
+import type { NewReview } from './bindings/NewReview';
 import type { PullOptions } from './bindings/PullOptions';
 import type { PrHead } from './bindings/PrHead';
 import type { PullRequest } from './bindings/PullRequest';
 import type { PullView } from './bindings/PullView';
 import type { ReviewEvent } from './bindings/ReviewEvent';
+import type { ReviewThread } from './bindings/ReviewThread';
 import type { IssueOptions } from './bindings/IssueOptions';
 import type { IssueState } from './bindings/IssueState';
 import type { NewIssue } from './bindings/NewIssue';
@@ -200,6 +202,13 @@ interface Commands {
     args: R & { number: number; method: MergeMethod; deleteBranch: string | null };
     result: void;
   };
+  forge_pull_threads: { args: R & { number: number }; result: ReviewThread[] };
+  forge_pull_review_submit: { args: R & { number: number; review: NewReview }; result: void };
+  forge_pull_reply: {
+    args: R & { number: number; commentId: number; body: string };
+    result: void;
+  };
+  forge_pull_resolve: { args: R & { threadId: string; resolved: boolean }; result: void };
   forge_pull_auto_merge: {
     args: R & { number: number; method: MergeMethod | null };
     result: void;

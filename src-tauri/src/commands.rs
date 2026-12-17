@@ -10,10 +10,10 @@ use arauto_core::{AppError, ErrorCode, JobContext, JobId, JobKind};
 use arauto_forge::{
     AccountRepo, Capabilities, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, Forge,
     ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES, Issue, IssueOptions, IssueState,
-    JobLog, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PipelineJob, PipelineRun,
-    Poll, PrComment, PrCommit, PrHead, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent,
-    forge_for_account, forge_for_host, forge_for_host_account, login_http_client, parse_remote,
-    unsupported_provider,
+    JobLog, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, NewReview, PipelineJob,
+    PipelineRun, Poll, PrComment, PrCommit, PrHead, PrReview, Provider, PullRequest, RemoteRef,
+    ReviewEvent, ReviewThread, forge_for_account, forge_for_host, forge_for_host_account,
+    login_http_client, parse_remote, unsupported_provider,
 };
 use arauto_forge::{
     Detector, Instance, InstanceKind, capabilities_for, guess_kind, parse_instance_input,
@@ -152,6 +152,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_pull_create,
         forge_pull_comment,
         forge_pull_review,
+        forge_pull_threads,
+        forge_pull_review_submit,
+        forge_pull_reply,
+        forge_pull_resolve,
         forge_pull_merge,
         forge_pull_auto_merge,
         forge_runs,
@@ -2002,6 +2006,55 @@ async fn forge_pull_review(
 ) -> Result<()> {
     let (gh, f, _) = repo_client(&state, repo).await?;
     gh.review(&f.owner, &f.name, number, event, &body).await
+}
+
+/// Conversas de revisão do PR, ancoradas nas linhas do diff.
+#[tauri::command]
+async fn forge_pull_threads(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+) -> Result<Vec<ReviewThread>> {
+    let (gh, f, _) = repo_client(&state, repo).await?;
+    gh.review_threads(&f.owner, &f.name, number).await
+}
+
+/// Envia a revisão com os comentários na linha num pedido só.
+#[tauri::command]
+async fn forge_pull_review_submit(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+    review: NewReview,
+) -> Result<()> {
+    let (gh, f, _) = repo_client(&state, repo).await?;
+    gh.review_submit(&f.owner, &f.name, number, &review).await
+}
+
+/// Responde a uma conversa de revisão (`comment_id` é o comentário raiz).
+#[tauri::command]
+async fn forge_pull_reply(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+    comment_id: u64,
+    body: String,
+) -> Result<()> {
+    let (gh, f, _) = repo_client(&state, repo).await?;
+    gh.review_reply(&f.owner, &f.name, number, comment_id, &body)
+        .await
+}
+
+/// Resolve (`resolved = true`) ou reabre uma conversa de revisão.
+#[tauri::command]
+async fn forge_pull_resolve(
+    state: State<'_, AppState>,
+    repo: u32,
+    thread_id: String,
+    resolved: bool,
+) -> Result<()> {
+    let (gh, _, _) = repo_client(&state, repo).await?;
+    gh.review_resolve(&thread_id, resolved).await
 }
 
 #[tauri::command]

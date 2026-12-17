@@ -5,11 +5,20 @@ import {
   input,
   linkedSignal,
   output,
+  type TemplateRef,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 
+import type { DiffLine } from '../../core/ipc/bindings/DiffLine';
 import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import type { HunkAction } from '../../core/ipc/bindings/HunkAction';
 import { splitLines } from './split';
+
+/** Posição de uma linha no diff (índices em `hunks` e `lines`). */
+export interface LineSlot {
+  hunk: number;
+  line: number;
+}
 
 export interface HunkRequest {
   index: number;
@@ -29,12 +38,18 @@ export interface HunkRequest {
   templateUrl: './diff-view.html',
   styleUrl: './diff-view.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [NgTemplateOutlet],
 })
 export class DiffView {
   readonly diff = input.required<FileDiff>();
   readonly mode = input<'unstaged' | 'staged' | 'readonly'>('readonly');
   readonly split = input(false);
   readonly hunk = output<HunkRequest>();
+  /** Número da linha vira botão (revisão de PR); só no modo unificado. */
+  readonly anchors = input(false);
+  /** Conteúdo extra embaixo de cada linha (conversas e rascunhos do PR). */
+  readonly annex = input<TemplateRef<{ $implicit: LineSlot }>>();
+  readonly anchor = output<LineSlot>();
 
   /** Linhas pareadas de cada hunk, calculadas só no modo dividido. */
   protected readonly splitHunks = computed(() =>
@@ -49,6 +64,11 @@ export class DiffView {
 
   /** Dá para marcar linhas (alterações locais, no modo unificado). */
   protected readonly selectable = computed(() => this.mode() !== 'readonly' && !this.split());
+
+  /** A linha aceita âncora de comentário. */
+  protected anchorable(l: DiffLine): boolean {
+    return this.anchors() && !this.split() && l.kind !== 'no_newline';
+  }
 
   protected isPicked(hunk: number, line: number): boolean {
     return this.picked().get(hunk)?.has(line) ?? false;

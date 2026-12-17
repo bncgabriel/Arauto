@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::http_cache::{self, HttpCache, RateLimit, RateLimitSink, RetryPolicy};
 use crate::types::{
-    AccountRepo, AutoMerge, Check, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue,
-    IssueOptions, IssueState, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PrComment,
-    PrCommit, PrDetails, PrFile, PrReview, PrState, PullRequest, ReviewEvent, WorkItem,
+    AccountRepo, AutoMerge, Check, Collaborator, Comparison, CreatedPull, DiffSide, ForgeAccount,
+    Issue, IssueOptions, IssueState, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull,
+    NewReview, PrComment, PrCommit, PrDetails, PrFile, PrReview, PrState, PullRequest,
+    ReviewComment, ReviewEvent, ReviewThread, WorkItem,
 };
 
 /// Cliente autenticado com um token. O token nunca aparece em logs nem em erros.
@@ -394,6 +395,24 @@ struct Review<'a> {
 }
 
 #[derive(Serialize)]
+struct SubmitReview<'a> {
+    commit_id: &'a str,
+    event: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    body: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    comments: Vec<SubmitComment<'a>>,
+}
+
+#[derive(Serialize)]
+struct SubmitComment<'a> {
+    path: &'a str,
+    line: u32,
+    side: &'static str,
+    body: &'a str,
+}
+
+#[derive(Serialize)]
 struct Merge {
     merge_method: &'static str,
 }
@@ -406,7 +425,153 @@ struct Assignees<'a> {
 #[derive(Deserialize)]
 struct ApiError {
     message: String,
+    /// Detalhes de um 422 (textos ou objetos com `message`).
+    #[serde(default)]
+    errors: Vec<serde_json::Value>,
 }
+
+impl ApiError {
+    /// A mensagem, com o detalhe do GitHub entre parênteses quando há.
+    fn text(self) -> String {
+        let details: Vec<&str> = self
+            .errors
+            .iter()
+            .filter_map(|e| e.as_str().or_else(|| e.get("message")?.as_str()))
+            .collect();
+        if details.is_empty() {
+            self.message
+        } else {
+            format!("{} ({})", self.message, details.join("; "))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ThreadsReply {
+    repository: Option<ThreadsRepo>,
+}
+
+#[derive(Deserialize)]
+struct ThreadsRepo {
+    #[serde(rename = "pullRequest")]
+    pull_request: Option<ThreadsPull>,
+}
+
+#[derive(Deserialize)]
+struct ThreadsPull {
+    #[serde(rename = "reviewThreads")]
+    review_threads: ThreadsPage,
+}
+
+#[derive(Deserialize)]
+struct ThreadsPage {
+    #[serde(rename = "pageInfo")]
+    page_info: PageInfo,
+    nodes: Vec<ThreadNode>,
+}
+
+#[derive(Deserialize)]
+struct PageInfo {
+    #[serde(rename = "hasNextPage")]
+    has_next_page: bool,
+    #[serde(rename = "endCursor")]
+    end_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ThreadNode {
+    id: String,
+    #[serde(rename = "isResolved")]
+    is_resolved: bool,
+    #[serde(rename = "isOutdated")]
+    is_outdated: bool,
+    path: String,
+    line: Option<u32>,
+    #[serde(rename = "originalLine")]
+    original_line: Option<u32>,
+    #[serde(rename = "startLine")]
+    start_line: Option<u32>,
+    #[serde(rename = "diffSide")]
+    diff_side: String,
+    #[serde(rename = "viewerCanResolve", default)]
+    can_resolve: bool,
+    #[serde(rename = "viewerCanUnresolve", default)]
+    can_unresolve: bool,
+    #[serde(rename = "resolvedBy")]
+    resolved_by: Option<Login>,
+    comments: ThreadComments,
+}
+
+#[derive(Deserialize)]
+struct ThreadComments {
+    nodes: Vec<ThreadComment>,
+}
+
+#[derive(Deserialize)]
+struct ThreadComment {
+    #[serde(rename = "databaseId")]
+    id: Option<u64>,
+    author: Option<Login>,
+    #[serde(default)]
+    body: String,
+    #[serde(rename = "createdAt", default)]
+    created_at: String,
+    #[serde(default)]
+    url: String,
+    #[serde(rename = "diffHunk", default)]
+    diff_hunk: String,
+}
+
+impl From<ThreadNode> for ReviewThread {
+    fn from(t: ThreadNode) -> Self {
+        ReviewThread {
+            id: t.id,
+            path: t.path,
+            side: if t.diff_side == "LEFT" {
+                DiffSide::Left
+            } else {
+                DiffSide::Right
+            },
+            line: t.line,
+            original_line: t.original_line,
+            start_line: t.start_line,
+            can_resolve: if t.is_resolved {
+                t.can_unresolve
+            } else {
+                t.can_resolve
+            },
+            resolved: t.is_resolved,
+            outdated: t.is_outdated,
+            resolved_by: t.resolved_by.map(|u| u.login),
+            comments: t
+                .comments
+                .nodes
+                .into_iter()
+                .filter_map(|c| {
+                    Some(ReviewComment {
+                        id: c.id?,
+                        author: c.author.map(|a| a.login).unwrap_or_default(),
+                        body: c.body,
+                        created_at: c.created_at,
+                        url: c.url,
+                        diff_hunk: c.diff_hunk,
+                    })
+                })
+                .collect(),
+        }
+    }
+}
+
+const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
+    repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
+    id isResolved isOutdated path line originalLine startLine diffSide \
+    viewerCanResolve viewerCanUnresolve resolvedBy { login } \
+    comments(first: 100) { nodes { databaseId author { login } body createdAt url diffHunk } } \
+    } } } } }";
+
+/// Páginas de conversas lidas no máximo (100 por página).
+const THREADS_MAX_PAGES: usize = 10;
 
 #[derive(Deserialize)]
 struct GraphqlReply {
@@ -850,6 +1015,148 @@ impl GitHub {
         Ok(())
     }
 
+    /// Revisão com comentários na linha, tudo num pedido só. Os comentários
+    /// nascem ancorados em `review.head_sha`, o commit que o revisor viu.
+    pub async fn review_submit(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        review: &NewReview,
+    ) -> Result<(), AppError> {
+        let invalid = |m: &str| AppError::new(ErrorCode::Forge, m.to_owned());
+        if review.head_sha.trim().is_empty() {
+            return Err(invalid("A revisão precisa do commit do PR que foi visto"));
+        }
+        if review.event == ReviewEvent::Comment
+            && review.body.trim().is_empty()
+            && review.comments.is_empty()
+        {
+            return Err(invalid("Revisão vazia: escreva um comentário"));
+        }
+        for c in &review.comments {
+            if c.body.trim().is_empty() {
+                return Err(invalid("Há um comentário na linha em branco"));
+            }
+            if c.path.is_empty() || c.line == 0 {
+                return Err(invalid("Comentário sem arquivo ou linha"));
+            }
+        }
+        let event = match review.event {
+            ReviewEvent::Approve => "APPROVE",
+            ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+            ReviewEvent::Comment => "COMMENT",
+        };
+        let payload = SubmitReview {
+            commit_id: &review.head_sha,
+            event,
+            body: &review.body,
+            comments: review
+                .comments
+                .iter()
+                .map(|c| SubmitComment {
+                    path: &c.path,
+                    line: c.line,
+                    side: side_name(c.side),
+                    body: &c.body,
+                })
+                .collect(),
+        };
+        let path = format!("{}/pulls/{number}/reviews", Self::repo_path(owner, repo)?);
+        let sent: Result<serde_json::Value, AppError> =
+            self.send(Method::POST, &path, Some(&payload)).await;
+        sent.map(drop).map_err(review_submit_error)
+    }
+
+    /// Responde a uma conversa de revisão; `comment_id` é o comentário raiz.
+    pub async fn review_reply(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<(), AppError> {
+        if body.trim().is_empty() {
+            return Err(AppError::new(ErrorCode::Forge, "Resposta vazia"));
+        }
+        if comment_id == 0 {
+            return Err(AppError::new(ErrorCode::Forge, "Comentário inválido"));
+        }
+        let path = format!(
+            "{}/pulls/{number}/comments/{comment_id}/replies",
+            Self::repo_path(owner, repo)?
+        );
+        let _: serde_json::Value = self.send(Method::POST, &path, Some(&Body { body })).await?;
+        Ok(())
+    }
+
+    /// Resolve (`true`) ou reabre (`false`) uma conversa de revisão.
+    pub async fn review_resolve(&self, thread_id: &str, resolved: bool) -> Result<(), AppError> {
+        if thread_id.is_empty()
+            || !thread_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'='))
+        {
+            return Err(AppError::new(ErrorCode::Forge, "Conversa inválida"));
+        }
+        let query = if resolved {
+            "mutation($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { \
+             thread { id isResolved } } }"
+        } else {
+            "mutation($threadId: ID!) { unresolveReviewThread(input: {threadId: $threadId}) { \
+             thread { id isResolved } } }"
+        };
+        self.graphql_data(
+            query,
+            serde_json::json!({"threadId": thread_id}),
+            review_graphql_error,
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Conversas de revisão do PR, com o estado de resolvida e de desatualizada.
+    /// Lê por GraphQL, que é o único que informa se a conversa foi resolvida.
+    pub async fn review_threads(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+    ) -> Result<Vec<ReviewThread>, AppError> {
+        Self::repo_path(owner, repo)?;
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..THREADS_MAX_PAGES {
+            let data = self
+                .graphql_data(
+                    THREADS_QUERY,
+                    serde_json::json!({
+                        "owner": owner, "name": repo, "number": number, "after": after
+                    }),
+                    review_graphql_error,
+                )
+                .await?;
+            let reply: ThreadsReply = serde_json::from_value(data).map_err(|e| {
+                AppError::new(
+                    ErrorCode::Network,
+                    format!("Resposta do GitHub ilegível: {e}"),
+                )
+            })?;
+            let page = reply
+                .repository
+                .and_then(|r| r.pull_request)
+                .ok_or_else(|| AppError::new(ErrorCode::Forge, "O GitHub não achou este PR"))?
+                .review_threads;
+            out.extend(page.nodes.into_iter().map(ReviewThread::from));
+            match page.page_info.end_cursor {
+                Some(c) if page.page_info.has_next_page => after = Some(c),
+                _ => break,
+            }
+        }
+        Ok(out)
+    }
+
     /// Faz o merge e, se pedido (e a branch for deste repositório), apaga a
     /// branch de origem no remoto.
     pub async fn merge(
@@ -934,6 +1241,19 @@ impl GitHub {
     /// Mutação GraphQL. O GitHub responde 200 mesmo quando recusa: o erro vem
     /// no corpo (`errors`), então é lido aqui. Nunca repete (é escrita).
     async fn graphql(&self, query: &str, variables: serde_json::Value) -> Result<(), AppError> {
+        self.graphql_data(query, variables, auto_merge_error)
+            .await
+            .map(drop)
+    }
+
+    /// Como `graphql`, devolvendo `data`; `map_error` traduz o primeiro erro
+    /// do corpo (`type` e mensagem do GitHub).
+    async fn graphql_data(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+        map_error: fn(Option<&str>, &str) -> AppError,
+    ) -> Result<serde_json::Value, AppError> {
         let body = serde_json::to_vec(&serde_json::json!({"query": query, "variables": variables}))
             .map_err(|e| AppError::new(ErrorCode::Forge, format!("Corpo inválido: {e}")))?;
         let resp = self
@@ -944,21 +1264,18 @@ impl GitHub {
             let message = resp
                 .json::<ApiError>()
                 .await
-                .map(|e| e.message)
+                .map(ApiError::text)
                 .unwrap_or_default();
             return Err(api_error(status, false, &message));
         }
         let reply: GraphqlReply = resp.json().await.map_err(network)?;
         if let Some(e) = reply.errors.unwrap_or_default().into_iter().next() {
-            return Err(auto_merge_error(e.kind.as_deref(), &e.message));
+            return Err(map_error(e.kind.as_deref(), &e.message));
         }
-        if reply.data.is_none_or(|d| d.is_null()) {
-            return Err(AppError::new(
-                ErrorCode::Forge,
-                "O GitHub respondeu sem dados",
-            ));
-        }
-        Ok(())
+        reply
+            .data
+            .filter(|d| !d.is_null())
+            .ok_or_else(|| AppError::new(ErrorCode::Forge, "O GitHub respondeu sem dados"))
     }
 
     pub(crate) async fn delete(&self, path: &str) -> Result<(), AppError> {
@@ -1065,7 +1382,7 @@ impl GitHub {
         let message = resp
             .json::<ApiError>()
             .await
-            .map(|e| e.message)
+            .map(ApiError::text)
             .unwrap_or_default();
         Err(api_error(status, false, &message))
     }
@@ -1190,6 +1507,49 @@ pub(crate) fn auto_merge_error(kind: Option<&str>, message: &str) -> AppError {
     }
 }
 
+fn side_name(side: DiffSide) -> &'static str {
+    match side {
+        DiffSide::Left => "LEFT",
+        DiffSide::Right => "RIGHT",
+    }
+}
+
+/// Erro do GraphQL na leitura e na resolução de conversas.
+fn review_graphql_error(kind: Option<&str>, message: &str) -> AppError {
+    match kind {
+        Some("INSUFFICIENT_SCOPES") => AppError::new(
+            ErrorCode::Auth,
+            "O token não tem permissão para ler revisões",
+        )
+        .with_action("Gere um token com acesso a pull requests e conecte de novo"),
+        Some("UNPROCESSABLE") => AppError::new(
+            ErrorCode::Forge,
+            format!("O GitHub não aceitou o pedido: {message}"),
+        ),
+        _ => auto_merge_error(kind, message),
+    }
+}
+
+/// Erro do envio da revisão: o 422 mais comum vira orientação.
+fn review_submit_error(e: AppError) -> AppError {
+    if e.code != ErrorCode::Forge {
+        return e;
+    }
+    if e.message.to_lowercase().contains("pending review") {
+        return AppError::new(
+            ErrorCode::Forge,
+            "Você já tem uma revisão pendente neste PR no GitHub",
+        )
+        .with_action("Envie ou descarte a revisão pendente no GitHub e tente de novo");
+    }
+    if e.message.contains("respondeu 422") {
+        return e.with_action(
+            "Recarregue o PR: ele pode ter recebido commits novos e as linhas mudaram",
+        );
+    }
+    e
+}
+
 /// Nome de dono, repositório ou login: só os caracteres que o GitHub aceita,
 /// para não montar um caminho de API diferente do pedido.
 fn segment(s: &str) -> Result<&str, AppError> {
@@ -1259,8 +1619,9 @@ pub(crate) fn api_error(status: StatusCode, rate_limited: bool, message: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::NewReviewComment;
     use wiremock::matchers::{
-        body_partial_json, body_string_contains, header, method, path, query_param,
+        body_json, body_partial_json, body_string_contains, header, method, path, query_param,
     };
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2048,6 +2409,394 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.code, ErrorCode::Forge, "{o}/{r}");
             assert!(err.message.contains("Nome inválido"), "{o}/{r}");
+        }
+    }
+
+    // --- Revisão com comentários na linha ---
+
+    fn new_comment(path: &str, line: u32, side: DiffSide, body: &str) -> NewReviewComment {
+        NewReviewComment {
+            path: path.into(),
+            line,
+            side,
+            body: body.into(),
+        }
+    }
+
+    fn new_review(event: ReviewEvent, body: &str, comments: Vec<NewReviewComment>) -> NewReview {
+        NewReview {
+            head_sha: "abc123".into(),
+            event,
+            body: body.into(),
+            comments,
+        }
+    }
+
+    #[tokio::test]
+    async fn review_submit_sends_all_comments_in_one_post() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/reviews"))
+            .and(body_json(serde_json::json!({
+                "commit_id": "abc123",
+                "event": "COMMENT",
+                "body": "Dois pontos",
+                "comments": [
+                    {"path": "src/a.rs", "line": 10, "side": "RIGHT", "body": "nova"},
+                    {"path": "src/b.rs", "line": 3, "side": "LEFT", "body": "velha"}
+                ]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let review = new_review(
+            ReviewEvent::Comment,
+            "Dois pontos",
+            vec![
+                new_comment("src/a.rs", 10, DiffSide::Right, "nova"),
+                new_comment("src/b.rs", 3, DiffSide::Left, "velha"),
+            ],
+        );
+        gh.review_submit("octo", "app", 9, &review).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn review_submit_omits_empty_body_and_comments() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/reviews"))
+            .and(body_json(serde_json::json!({
+                "commit_id": "abc123", "event": "APPROVE"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        gh.review_submit(
+            "octo",
+            "app",
+            9,
+            &new_review(ReviewEvent::Approve, "", vec![]),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn review_submit_validates_before_calling() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let ok = new_comment("a.rs", 1, DiffSide::Right, "x");
+        let mut no_sha = new_review(ReviewEvent::Comment, "", vec![ok.clone()]);
+        no_sha.head_sha = " ".into();
+        for (review, why) in [
+            (
+                new_review(ReviewEvent::Comment, "  ", vec![]),
+                "revisão vazia",
+            ),
+            (
+                new_review(
+                    ReviewEvent::Comment,
+                    "",
+                    vec![new_comment("a.rs", 1, DiffSide::Right, "  ")],
+                ),
+                "corpo em branco",
+            ),
+            (
+                new_review(
+                    ReviewEvent::Comment,
+                    "",
+                    vec![new_comment("a.rs", 0, DiffSide::Right, "x")],
+                ),
+                "linha zero",
+            ),
+            (
+                new_review(
+                    ReviewEvent::Comment,
+                    "",
+                    vec![new_comment("", 1, DiffSide::Right, "x")],
+                ),
+                "caminho vazio",
+            ),
+            (no_sha, "commit vazio"),
+        ] {
+            let err = gh
+                .review_submit("octo", "app", 9, &review)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::Forge, "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn review_submit_422_carries_the_detail_and_the_reload_hint() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/reviews"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "message": "Unprocessable Entity",
+                "errors": ["Pull request review thread line must be part of the diff"]
+            })))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let review = new_review(
+            ReviewEvent::Comment,
+            "",
+            vec![new_comment("a.rs", 99, DiffSide::Right, "x")],
+        );
+        let err = gh
+            .review_submit("octo", "app", 9, &review)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forge);
+        assert!(err.message.contains("must be part of the diff"), "{err:?}");
+        assert!(
+            err.action
+                .as_deref()
+                .is_some_and(|a| a.contains("Recarregue"))
+        );
+    }
+
+    #[tokio::test]
+    async fn review_submit_pending_review_has_its_own_message() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/reviews"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "message": "Unprocessable Entity",
+                "errors": ["User can only have one pending review per pull request"]
+            })))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let review = new_review(ReviewEvent::Comment, "oi", vec![]);
+        let err = gh
+            .review_submit("octo", "app", 9, &review)
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("pendente"), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn error_details_are_appended_only_when_present() {
+        let server = MockServer::start().await;
+        Mock::given(path("/user"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "message": "Validation Failed",
+                "errors": [{"message": "campo ruim"}, "outro"]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(path("/user/repos"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "message": "Sem detalhes"
+            })))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let err = gh.user().await.unwrap_err();
+        assert!(err.message.contains("Validation Failed"));
+        assert!(err.message.contains("campo ruim") && err.message.contains("outro"));
+        let err = gh.repos().await.unwrap_err();
+        assert_eq!(err.message, "O GitHub respondeu 422: Sem detalhes");
+    }
+
+    #[tokio::test]
+    async fn review_reply_posts_to_the_replies_endpoint() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/octo/app/pulls/9/comments/55/replies"))
+            .and(body_json(serde_json::json!({"body": "feito"})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        gh.review_reply("octo", "app", 9, 55, "feito")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn review_reply_rejects_blank_body_and_zero_id_without_calling() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        assert!(gh.review_reply("octo", "app", 9, 55, "  ").await.is_err());
+        assert!(gh.review_reply("octo", "app", 9, 0, "ok").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn review_resolve_sends_the_right_mutation() {
+        for (resolved, name) in [
+            (true, "resolveReviewThread"),
+            (false, "unresolveReviewThread"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_string_contains(name))
+                .and(body_partial_json(
+                    serde_json::json!({"variables": {"threadId": "PRRT_abc"}}),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"data": {"x": {"thread": {"id": "PRRT_abc"}}}}),
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+            gh.review_resolve("PRRT_abc", resolved).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn review_resolve_rejects_odd_thread_ids_without_calling() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        for id in ["", "a b", "x\"y", "a{b}"] {
+            assert!(gh.review_resolve(id, true).await.is_err(), "{id:?}");
+        }
+    }
+
+    fn thread_node(id: &str, extra: serde_json::Value) -> serde_json::Value {
+        let mut node = serde_json::json!({
+            "id": id, "isResolved": false, "isOutdated": false,
+            "path": "src/a.rs", "line": 10, "originalLine": 10, "startLine": null,
+            "diffSide": "RIGHT", "viewerCanResolve": true, "viewerCanUnresolve": true,
+            "resolvedBy": null,
+            "comments": {"nodes": [{
+                "databaseId": 1, "author": {"login": "ana"}, "body": "oi",
+                "createdAt": "2026-01-01T00:00:00Z", "url": "https://x/1",
+                "diffHunk": "@@ -1 +1 @@"
+            }]}
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            node[k] = v.clone();
+        }
+        node
+    }
+
+    fn threads_page(nodes: Vec<serde_json::Value>, next: Option<&str>) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {"repository": {
+            "pullRequest": {"reviewThreads": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
+                "nodes": nodes
+            }}
+        }}}))
+    }
+
+    #[tokio::test]
+    async fn review_threads_maps_fields_and_follows_pages() {
+        let server = MockServer::start().await;
+        let outdated = thread_node(
+            "T2",
+            serde_json::json!({
+                "isOutdated": true, "isResolved": true, "line": null, "originalLine": 7,
+                "diffSide": "LEFT", "startLine": 5, "resolvedBy": {"login": "bia"},
+                "viewerCanResolve": false, "viewerCanUnresolve": false,
+                "comments": {"nodes": [
+                    {"databaseId": 20, "author": null, "body": "antigo",
+                     "createdAt": "2026-01-01T00:00:00Z", "url": "https://x/20", "diffHunk": "h"},
+                    {"databaseId": 21, "author": {"login": "ana"}, "body": "resposta",
+                     "createdAt": "2026-01-02T00:00:00Z", "url": "https://x/21", "diffHunk": "h"}
+                ]}
+            }),
+        );
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                serde_json::json!({"variables": {"owner": "octo", "name": "app", "number": 9, "after": null}}),
+            ))
+            .respond_with(threads_page(vec![thread_node("T1", serde_json::json!({}))], Some("CUR1")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                serde_json::json!({"variables": {"after": "CUR1"}}),
+            ))
+            .respond_with(threads_page(vec![outdated], None))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let threads = gh.review_threads("octo", "app", 9).await.unwrap();
+        assert_eq!(threads.len(), 2);
+        let t1 = &threads[0];
+        assert_eq!(
+            (t1.id.as_str(), t1.line, t1.side),
+            ("T1", Some(10), DiffSide::Right)
+        );
+        assert!(!t1.resolved && !t1.outdated && t1.can_resolve);
+        assert_eq!(t1.comments[0].id, 1);
+        assert_eq!(t1.comments[0].author, "ana");
+        let t2 = &threads[1];
+        assert!(t2.resolved && t2.outdated && !t2.can_resolve);
+        assert_eq!(
+            (t2.line, t2.original_line, t2.start_line),
+            (None, Some(7), Some(5))
+        );
+        assert_eq!(t2.side, DiffSide::Left);
+        assert_eq!(t2.resolved_by.as_deref(), Some("bia"));
+        assert_eq!(t2.comments[0].author, "");
+        assert_eq!(t2.comments[1].body, "resposta");
+    }
+
+    #[tokio::test]
+    async fn review_threads_missing_pull_request_is_an_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"repository": {"pullRequest": null}}
+            })))
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        assert!(gh.review_threads("octo", "app", 9).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn review_graphql_errors_are_mapped_without_leaking_the_token() {
+        for (kind, code, text) in [
+            ("NOT_FOUND", ErrorCode::Auth, "Sem acesso"),
+            ("FORBIDDEN", ErrorCode::Auth, "permissão"),
+            ("RATE_LIMITED", ErrorCode::Forge, "Limite"),
+            ("OUTRO", ErrorCode::Forge, "boom"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "data": null, "errors": [{"type": kind, "message": "boom"}]
+                })))
+                .mount(&server)
+                .await;
+            let gh = GitHub::with_api("github.com", &server.uri(), "segredo-xyz").unwrap();
+            let err = gh.review_threads("octo", "app", 9).await.unwrap_err();
+            assert_eq!(err.code, code, "{kind}");
+            assert!(err.message.contains(text), "{kind}: {err:?}");
+            assert!(!format!("{err:?}").contains("segredo-xyz"));
         }
     }
 }

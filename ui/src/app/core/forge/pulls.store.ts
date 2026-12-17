@@ -4,11 +4,32 @@ import type { Check } from '../ipc/bindings/Check';
 import type { IssueState } from '../ipc/bindings/IssueState';
 import type { MergeMethod } from '../ipc/bindings/MergeMethod';
 import type { NewPull } from '../ipc/bindings/NewPull';
+import type { NewReviewComment } from '../ipc/bindings/NewReviewComment';
 import type { PrReview } from '../ipc/bindings/PrReview';
 import type { PullRequest } from '../ipc/bindings/PullRequest';
 import type { ReviewEvent } from '../ipc/bindings/ReviewEvent';
 import { IpcService } from '../ipc/ipc.service';
 import { RepoStore } from '../repo/repo.store';
+
+/** Comentário na linha escrito e ainda não enviado. */
+export type ReviewDraft = NewReviewComment;
+
+/** Um rascunho por linha: a chave é arquivo, lado e número. */
+export function draftKey(d: Pick<ReviewDraft, 'path' | 'side' | 'line'>): string {
+  return `${d.path}\u0000${d.side}:${d.line}`;
+}
+
+/** Adiciona o rascunho ou, se já há um na mesma linha, troca o texto. */
+export function upsertDraft(list: readonly ReviewDraft[], d: ReviewDraft): ReviewDraft[] {
+  const key = draftKey(d);
+  const at = list.findIndex((x) => draftKey(x) === key);
+  if (at < 0) return [...list, d];
+  return list.map((x, i) => (i === at ? d : x));
+}
+
+export function removeDraft(list: readonly ReviewDraft[], key: string): ReviewDraft[] {
+  return list.filter((x) => draftKey(x) !== key);
+}
 
 export type PullTab = 'conversation' | 'commits' | 'changes' | 'checks';
 
@@ -100,6 +121,38 @@ export class PullsStore {
     loader: ({ params }) => this.ipc.call('forge_capabilities', { repo: params.repo }),
   });
 
+  /** Conversas de revisão do PR aberto; falhar aqui não impede de ler o PR. */
+  readonly threads = resource({
+    params: () => {
+      const repo = this.store.repo();
+      const pr = this.current();
+      return repo && pr && this.store.view() === 'pulls' && this.tab() === 'changes'
+        ? { repo: repo.id, number: pr.number, v: this.version() }
+        : undefined;
+    },
+    loader: ({ params }) =>
+      this.ipc.call('forge_pull_threads', { repo: params.repo, number: params.number }),
+  });
+
+  /** Comentários na linha ainda não enviados, por número de PR (só em memória). */
+  private readonly drafts = signal<ReadonlyMap<number, readonly ReviewDraft[]>>(new Map());
+
+  draftsOf(number: number): readonly ReviewDraft[] {
+    return this.drafts().get(number) ?? [];
+  }
+
+  addDraft(number: number, draft: ReviewDraft): void {
+    this.setDrafts(number, upsertDraft(this.draftsOf(number), draft));
+  }
+
+  removeDraft(number: number, draft: Pick<ReviewDraft, 'path' | 'side' | 'line'>): void {
+    this.setDrafts(number, removeDraft(this.draftsOf(number), draftKey(draft)));
+  }
+
+  private setDrafts(number: number, list: readonly ReviewDraft[]): void {
+    this.drafts.update((m) => new Map(m).set(number, list));
+  }
+
   reload(): void {
     this.version.update((v) => v + 1);
   }
@@ -121,6 +174,34 @@ export class PullsStore {
 
   review(number: number, event: ReviewEvent, body = ''): Promise<boolean> {
     return this.act((repo) => this.ipc.call('forge_pull_review', { repo, number, event, body }));
+  }
+
+  /** Envia a revisão com todos os rascunhos do PR; só os limpa se o envio der certo. */
+  async submitReview(
+    number: number,
+    headSha: string,
+    event: ReviewEvent,
+    body: string,
+  ): Promise<boolean> {
+    const comments = [...this.draftsOf(number)];
+    const ok = await this.act((repo) =>
+      this.ipc.call('forge_pull_review_submit', {
+        repo,
+        number,
+        review: { head_sha: headSha, event, body, comments },
+      }),
+    );
+    if (ok) this.setDrafts(number, []);
+    return ok;
+  }
+
+  /** Responde a uma conversa; `commentId` é o comentário raiz. */
+  reply(number: number, commentId: number, body: string): Promise<boolean> {
+    return this.act((repo) => this.ipc.call('forge_pull_reply', { repo, number, commentId, body }));
+  }
+
+  resolve(threadId: string, resolved: boolean): Promise<boolean> {
+    return this.act((repo) => this.ipc.call('forge_pull_resolve', { repo, threadId, resolved }));
   }
 
   merge(pr: PullRequest, method: MergeMethod, deleteBranch: boolean): Promise<boolean> {
