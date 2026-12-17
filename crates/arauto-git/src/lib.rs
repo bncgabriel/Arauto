@@ -7,6 +7,8 @@ pub mod config;
 pub mod diff;
 pub mod history;
 pub mod ops;
+pub mod purge;
+pub mod purge_filter;
 pub mod read;
 pub mod refs;
 pub mod status;

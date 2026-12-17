@@ -22,6 +22,8 @@ pub enum ErrorCode {
     /// A API do GitHub/GitLab recusou a operação.
     Forge,
     Internal,
+    /// Uma pré-condição impede a operação (árvore suja, operação em andamento…).
+    Blocked,
 }
 
 /// Erro que atravessa o IPC: código, mensagem legível e, quando houver, a ação sugerida.

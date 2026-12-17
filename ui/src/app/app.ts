@@ -40,6 +40,7 @@ import { PullsPage } from './features/pulls/pulls-page';
 import { PipelinesPage } from './features/pipelines/pipelines-page';
 import { MyWork } from './features/work/my-work';
 import { ConflictsPage } from './features/conflicts/conflicts-page';
+import { PurgePage } from './features/purge/purge-page';
 import { RebasePage } from './features/rebase/rebase-page';
 import { Palette } from './features/palette/palette';
 import { SettingsPage, type SettingsSection } from './features/settings/settings-page';
@@ -74,6 +75,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     MyWork,
     ConflictsPage,
     RebasePage,
+    PurgePage,
     ProviderBadge,
     GraphView,
     Sidebar,
@@ -218,6 +220,11 @@ export class App {
             label: 'Rebase interativo…',
             disabled: !repo || !this.store.currentBranch() || !!this.store.status()?.pending,
             run: () => this.store.startRebase(),
+          },
+          {
+            label: 'Remover arquivo do histórico…',
+            disabled: !repo,
+            run: () => this.store.startPurge(),
           },
           {
             label: 'Criar pull request…',

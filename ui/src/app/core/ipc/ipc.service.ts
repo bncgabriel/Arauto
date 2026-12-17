@@ -39,6 +39,10 @@ import type { PendingOp } from './bindings/PendingOp';
 import type { PipelineJob } from './bindings/PipelineJob';
 import type { PipelineRun } from './bindings/PipelineRun';
 import type { PlanCommit } from './bindings/PlanCommit';
+import type { PurgeBackup } from './bindings/PurgeBackup';
+import type { PurgeCleanup } from './bindings/PurgeCleanup';
+import type { PurgeOutcome } from './bindings/PurgeOutcome';
+import type { PurgePreview } from './bindings/PurgePreview';
 import type { RebaseStep } from './bindings/RebaseStep';
 import type { RepoChanged } from './bindings/RepoChanged';
 import type { RepoStatus } from './bindings/RepoStatus';
@@ -170,6 +174,13 @@ interface Commands {
     result: void;
   };
   forge_my_work: { args: { host: string }; result: MyWork };
+  history_purge_preview: { args: R & { path: string }; result: PurgePreview };
+  history_purge: { args: R & { path: string; confirm: string }; result: PurgeOutcome };
+  history_purge_backups: { args: R; result: PurgeBackup[] };
+  history_purge_undo: { args: R & { backup: string }; result: void };
+  history_purge_cleanup: { args: R & { backup: string }; result: PurgeCleanup };
+  history_purge_push: { args: R & { branch: string; remote: string }; result: void };
+  history_purge_untrack: { args: R & { path: string }; result: void };
   fetch_pull: { args: R & { remote: string; number: number }; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };

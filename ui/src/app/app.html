@@ -499,6 +499,9 @@
         @case ('rebase') {
           <app-rebase-page class="page-span" />
         }
+        @case ('purge') {
+          <app-purge-page class="page-span" />
+        }
         @default {
           <section class="center">
             <app-graph-view [repo]="r" />

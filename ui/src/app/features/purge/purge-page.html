@@ -1,0 +1,259 @@
+<div class="head">
+  <div class="head-text">
+    <h1>Remover arquivo do histórico</h1>
+    <span class="muted">Reescreve todos os commits sem o arquivo. Os SHAs mudam.</span>
+  </div>
+  <button type="button" (click)="close()">Fechar</button>
+</div>
+
+<div class="body">
+  @switch (step()) {
+    @case ('secret') {
+      <section class="panel" aria-label="Segredo primeiro">
+        <h2>Primeiro, revogue o segredo</h2>
+        <p class="box warn">
+          Se o arquivo tem senha, token ou chave, trate-o como vazado: revogue ou troque o segredo
+          no serviço de origem <strong>antes</strong> de mexer no histórico. Quem já clonou ou viu o
+          repositório ainda tem uma cópia, e reescrever não muda isso.
+        </p>
+        <label class="field">
+          <span>Arquivo a remover, a partir da raiz do repositório</span>
+          <input
+            type="text"
+            class="mono"
+            placeholder=".env"
+            spellcheck="false"
+            [value]="path()"
+            (input)="setPath($any($event.target).value)"
+          />
+        </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            [checked]="secretAcknowledged()"
+            (change)="secretAcknowledged.set($any($event.target).checked)"
+          />
+          <span>Já revoguei ou troquei o que estava no arquivo (ou ele não tem segredo).</span>
+        </label>
+        <div class="actions">
+          <button
+            type="button"
+            class="primary"
+            [disabled]="!canReview() || store.busy()"
+            (click)="review()"
+          >
+            Ver o que vai mudar
+          </button>
+        </div>
+        @if (backups().length) {
+          <h3 class="section-label">Reescritas anteriores</h3>
+          <ul class="refs" aria-label="Backups de reescritas anteriores">
+            @for (b of backups(); track b.id) {
+              <li>
+                <span class="mono">{{ b.id }}</span>
+                <span class="muted small">{{ b.path }} · {{ b.refs }} refs</span>
+                <span class="grow"></span>
+                <button type="button" class="small" [disabled]="store.busy()" (click)="undo(b.id)">
+                  Desfazer
+                </button>
+                <button
+                  type="button"
+                  class="small danger"
+                  [disabled]="store.busy()"
+                  (click)="cleanup(b.id)"
+                >
+                  Apagar backup e objetos antigos
+                </button>
+              </li>
+            }
+          </ul>
+          @if (cleaned(); as remaining) {
+            <p class="box info">
+              Backup e objetos antigos apagados.
+              @if (remaining.length) {
+                Ainda alcançam o arquivo: <span class="mono">{{ remaining.join(', ') }}</span>
+              }
+            </p>
+          }
+        }
+      </section>
+    }
+    @case ('preview') {
+      @if (preview(); as p) {
+        <section class="panel" aria-label="Prévia">
+          <h2>O que vai mudar</h2>
+          @if (p.secret_hint; as hint) {
+            <p class="box warn">
+              <strong>{{ p.path }}</strong> parece guardar segredos: {{ hint }}. Revogue-os antes de
+              seguir.
+            </p>
+          }
+          @for (b of p.blockers; track b) {
+            <p class="box danger" role="alert">{{ blockerText[b] }}</p>
+          }
+          <div class="facts">
+            <span class="muted">Arquivo</span><span class="mono">{{ p.paths.join(', ') }}</span>
+            <span class="muted">Commits no histórico</span><span>{{ p.total_commits }}</span>
+            <span class="muted">Commits que mudam de SHA</span><span>{{ p.affected_commits }}</span>
+            @if (p.signed_commits) {
+              <span class="muted">Commits assinados (perdem a assinatura)</span>
+              <span>{{ p.signed_commits }}</span>
+            }
+            <span class="muted">Já no servidor</span><span>{{ p.pushed_commits }}</span>
+            @if (p.stashes) {
+              <span class="muted">Stashes (não são reescritos)</span><span>{{ p.stashes }}</span>
+            }
+          </div>
+          <p class="muted">{{ summary() }}</p>
+          <ul class="refs" aria-label="Branches e tags que mudam">
+            @for (r of p.refs; track r.kind + r.name) {
+              <li>
+                <span class="mono">{{ r.name }}</span>
+                <span class="muted small">{{ r.kind === 'tag' ? 'tag' : 'branch' }}</span>
+                @if (r.pushed) {
+                  <span class="warning small">já enviada para {{ r.remote }}</span>
+                }
+              </li>
+            }
+          </ul>
+          @if (p.already_pushed) {
+            <p class="box warn">
+              Parte do histórico já está no servidor. Depois da reescrita, cada branch precisará de
+              um envio forçado (<strong>force-with-lease</strong>), feito por você, uma de cada vez.
+            </p>
+          }
+          @if (canUntrack()) {
+            <p class="box info">
+              Nada foi enviado ainda. Parar de rastrear o arquivo e ignorá-lo não reescreve nada:
+              ele deixa de ser rastreado a partir do próximo commit, mas os commits antigos
+              continuam com ele neste computador. Só é seguro porque nada saiu daqui.
+              @if (untracked()) {
+                <strong>Pronto: o arquivo deixou de ser rastreado e entrou no .gitignore.</strong>
+              } @else {
+                <button type="button" class="small" [disabled]="store.busy()" (click)="untrack()">
+                  Só parar de rastrear e ignorar
+                </button>
+              }
+            </p>
+          }
+          <div class="actions">
+            <button type="button" (click)="back()">Voltar</button>
+            <button
+              type="button"
+              class="primary"
+              [disabled]="!canStart()"
+              (click)="step.set('confirm')"
+            >
+              Continuar
+            </button>
+          </div>
+        </section>
+      }
+    }
+    @case ('confirm') {
+      <section class="panel" aria-label="Confirmação">
+        <h2>Confirmar a reescrita</h2>
+        <p class="box danger">
+          Todos os commits que tocam <strong class="mono">{{ path() }}</strong> serão recriados com
+          outros SHAs. As refs de antes ficam guardadas em um backup, e nada é enviado ao servidor.
+        </p>
+        <label class="field">
+          <span>Para confirmar, digite o caminho do arquivo</span>
+          <input
+            type="text"
+            class="mono"
+            spellcheck="false"
+            autocomplete="off"
+            [attr.aria-label]="'Digite ' + path() + ' para confirmar'"
+            [value]="typed()"
+            (input)="typed.set($any($event.target).value)"
+          />
+        </label>
+        <div class="actions">
+          <button type="button" (click)="back()">Voltar</button>
+          <button
+            type="button"
+            class="primary danger"
+            [disabled]="!canConfirm() || store.busy()"
+            (click)="start()"
+          >
+            Reescrever o histórico
+          </button>
+        </div>
+      </section>
+    }
+    @case ('done') {
+      @if (outcome(); as o) {
+        <section class="panel" aria-label="Resultado">
+          <h2>Histórico reescrito</h2>
+          <p class="box info">
+            {{ o.affected_commits }} commits foram recriados sem {{ o.paths.join(', ') }}. O arquivo
+            continua na sua pasta, mas já não é rastreado. Nada foi enviado ao servidor.
+          </p>
+          <h3 class="section-label">Enviar ao servidor (uma branch por vez)</h3>
+          @if (targets().length) {
+            <ul class="refs">
+              @for (t of targets(); track t.branch) {
+                <li>
+                  <span class="mono">{{ t.branch }}</span>
+                  <span class="muted small">→ {{ t.remote }}</span>
+                  <span class="grow"></span>
+                  @if (pushed().has(t.branch)) {
+                    <span class="success small">enviada</span>
+                  } @else {
+                    <button
+                      type="button"
+                      class="small"
+                      [disabled]="store.busy()"
+                      (click)="push(t.branch, t.remote)"
+                    >
+                      Enviar com force-with-lease
+                    </button>
+                  }
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="muted">Nenhuma branch reescrita estava no servidor.</p>
+          }
+          <h3 class="section-label">Backup</h3>
+          @if (backup(); as b) {
+            <p class="muted">
+              <span class="mono">{{ b.id }}</span> guarda {{ b.refs }} refs de antes da reescrita.
+            </p>
+            <div class="actions left">
+              <button type="button" [disabled]="store.busy()" (click)="undo(b.id)">
+                Desfazer a reescrita
+              </button>
+              <button
+                type="button"
+                class="danger"
+                [disabled]="store.busy()"
+                (click)="cleanup(b.id)"
+              >
+                Apagar backup e objetos antigos
+              </button>
+            </div>
+            <p class="muted small">
+              Apagar o backup é definitivo: os commits antigos (e o arquivo) saem do repositório
+              local.
+            </p>
+          } @else if (cleaned() !== undefined) {
+            <p class="box info">Backup e objetos antigos apagados.</p>
+          }
+          @if (cleaned(); as remaining) {
+            @if (remaining.length) {
+              <p class="box warn">
+                Estas refs ainda alcançam o arquivo, até serem enviadas:
+                <span class="mono">{{ remaining.join(', ') }}</span>
+              </p>
+            }
+          }
+          <div class="actions">
+            <button type="button" class="primary" (click)="close()">Concluir</button>
+          </div>
+        </section>
+      }
+    }
+  }
+</div>
