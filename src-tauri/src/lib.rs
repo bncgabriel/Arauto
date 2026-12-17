@@ -44,6 +44,23 @@ fn linux_webkit_workarounds() {
     }
 }
 
+/// Lista de repositórios confiáveis, na pasta de dados do app. Se não abrir,
+/// segue com uma lista vazia em memória: tudo em modo restrito (o lado seguro).
+fn open_trust_store(app: &tauri::AppHandle) -> arauto_store::TrustStore {
+    let opened = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            arauto_store::TrustStore::open(&dir.join("trust.sqlite")).map_err(|e| e.to_string())
+        });
+    opened.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "lista de repositórios confiáveis indisponível");
+        arauto_store::TrustStore::open_in_memory().expect("SQLite em memória")
+    })
+}
+
 pub fn run() {
     #[cfg(target_os = "linux")]
     linux_webkit_workarounds();
@@ -88,7 +105,8 @@ pub fn run() {
                 }
             });
 
-            app.manage(AppState::new(git, jobs));
+            let trust = open_trust_store(app.handle());
+            app.manage(AppState::new(git, jobs, trust));
             Ok(())
         })
         .invoke_handler(commands::handler())

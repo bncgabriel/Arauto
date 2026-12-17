@@ -45,6 +45,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         repo_refresh,
         repo_init,
         repo_clone,
+        trust_repo,
+        untrust_repo,
+        is_trusted,
+        trusted_repos,
         undo_state,
         undo,
         redo,
@@ -200,7 +204,7 @@ async fn register(
     )
     .map_err(|e| tracing::warn!(error = %e, "sem observação de arquivos"))
     .ok();
-    let summary = RepoSummary::of(id, &session);
+    let summary = state.summary(id, &session);
     state.repos.lock().unwrap().insert(
         id,
         OpenRepo {
@@ -237,7 +241,7 @@ fn repo_close(state: State<'_, AppState>, repo: u32) {
 async fn repo_refresh(state: State<'_, AppState>, repo: u32) -> Result<RepoSummary> {
     let path = state.session(repo)?.path().to_owned();
     let session = load_session(path, None).await?;
-    let summary = RepoSummary::of(repo, &session);
+    let summary = state.summary(repo, &session);
     if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
         open.session = session;
     }
@@ -252,7 +256,12 @@ async fn repo_init(
     branch: Option<String>,
 ) -> Result<RepoSummary> {
     let target = user_path(&path);
+    // `git init` numa pasta que já é repositório só o reinicializa: não vira confiável.
+    let created = !target.join(".git").exists();
     ops::init(&state.git()?, &target, branch.as_deref()).await?;
+    if created {
+        state.trust(&target)?;
+    }
     let session = load_session(target, None).await?;
     register(&app, &state, session).await
 }
@@ -282,8 +291,36 @@ async fn repo_clone(
         move |ctx| async move { ops::clone(&git, &url, &t, opts, &ctx).await },
     );
     handle.await.map_err(internal)??;
+    // Clonado pelo app: confiável.
+    state.trust(&target)?;
     let session = load_session(target, None).await?;
     register(&app, &state, session).await
+}
+
+/// Passa a confiar no repositório (hooks e filtros dele voltam a rodar).
+#[tauri::command]
+fn trust_repo(state: State<'_, AppState>, path: String) -> Result<()> {
+    state.trust(&user_path(&path))
+}
+
+#[tauri::command]
+fn untrust_repo(state: State<'_, AppState>, path: String) -> Result<()> {
+    state.untrust(&user_path(&path))
+}
+
+#[tauri::command]
+fn is_trusted(state: State<'_, AppState>, path: String) -> bool {
+    state.is_trusted(&user_path(&path))
+}
+
+/// Repositórios confiáveis, para a lista das configurações.
+#[tauri::command]
+fn trusted_repos(state: State<'_, AppState>) -> Result<Vec<String>> {
+    Ok(state
+        .trusted_list()?
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect())
 }
 
 /// Pede o cancelamento de uma operação da fila (ex.: um clone demorado).
@@ -551,7 +588,7 @@ where
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
     let path = state.session(repo)?.path().to_owned();
-    let git = state.git()?;
+    let git = state.git_for(&path)?;
     let key = path.display().to_string();
     let (_, handle) = state.jobs.submit(key, JobKind::Write, label, {
         let path = path.clone();
@@ -628,7 +665,7 @@ async fn redo(app: AppHandle, state: State<'_, AppState>, repo: u32) -> Result<U
 /// a própria volta como operação nova.
 async fn undo_step(app: &AppHandle, state: &AppState, repo: u32, redo: bool) -> Result<UndoState> {
     let path = state.session(repo)?.path().to_owned();
-    let git = state.git()?;
+    let git = state.git_for(&path)?;
     let entry = state
         .undo
         .lock()
