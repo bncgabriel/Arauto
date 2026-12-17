@@ -69,6 +69,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         file_history,
         file_blame,
         commit_file_diff,
+        file_blob,
         apply_hunk,
         apply_lines,
         stage_paths,
@@ -560,6 +561,19 @@ async fn file_blame(
 ) -> Result<Blame> {
     let root = state.session(repo)?.path().to_owned();
     history::blame(&state.git()?, &root, &path, commit.as_deref()).await
+}
+
+/// Bytes de `path` em `rev` ("" = árvore de trabalho, ":0" = índice); 0 bytes se não existe.
+#[tauri::command]
+async fn file_blob(
+    state: State<'_, AppState>,
+    repo: u32,
+    rev: String,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    let root = state.session(repo)?.path().to_owned();
+    let bytes = diff::file_blob(&state.git()?, &root, &rev, &path).await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// O que `commit` mudou em `path` (renomeação incluída).

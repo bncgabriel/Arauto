@@ -111,7 +111,12 @@
     <ng-container [ngTemplateOutlet]="lfsBar" />
   </div>
   <div class="body">
-    <app-diff-view [diff]="v.diff" [mode]="v.mode" [split]="split()" (hunk)="onHunk($event)" />
+    @if (image(); as img) {
+      <app-image-diff [path]="v.diff.path" [sides]="img" />
+    }
+    @if (!image() || !v.diff.binary) {
+      <app-diff-view [diff]="v.diff" [mode]="v.mode" [split]="split()" (hunk)="onHunk($event)" />
+    }
   </div>
 } @else if (failed()) {
   <p class="hint">Não foi possível carregar o diff.</p>

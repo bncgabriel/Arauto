@@ -19,8 +19,23 @@ import { DiffView, type HunkRequest } from './diff-view';
 import { FileHistory } from './file-history';
 import { LfsSupport } from './lfs-support';
 import { lfsActions, suggestLfsPattern, type LfsAction } from './lfs';
+import { ImageDiff } from './image-diff';
+import { type ImageSides, imageMimeByPath, imageSides } from './image-type';
 
 const MODE_KEY = 'arauto.diffMode';
+
+/** Lados da imagem a mostrar para este arquivo, ou nada se não for imagem. */
+function imageOf(diff: FileDiff, source: Parameters<typeof imageSides>[0]): ImageSides | undefined {
+  return imageMimeByPath(diff.path)
+    ? imageSides(source, diff.path, diff.old_path ?? undefined)
+    : undefined;
+}
+
+function sameSides(a: ImageSides | undefined, b: ImageSides | undefined): boolean {
+  const same = (x?: { rev: string; path: string }, y?: { rev: string; path: string }) =>
+    x?.rev === y?.rev && x?.path === y?.path;
+  return (!a && !b) || (!!a && !!b && same(a.before, b.before) && same(a.after, b.after));
+}
 
 export type DiffTab = 'diff' | 'file' | 'blame' | 'history';
 
@@ -30,7 +45,7 @@ export type DiffTab = 'diff' | 'file' | 'blame' | 'history';
  */
 @Component({
   selector: 'app-diff-panel',
-  imports: [DiffView, BlameView, FileHistory, NgTemplateOutlet],
+  imports: [DiffView, BlameView, FileHistory, NgTemplateOutlet, ImageDiff],
   templateUrl: './diff-panel.html',
   styleUrl: './diff-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -96,7 +111,15 @@ export class DiffPanel {
   protected readonly view = computed(() => {
     if (this.store.selectedCommit()) {
       const diff = this.commit.selectedDiff();
-      return diff ? { diff, mode: 'readonly' as const, note: '' } : undefined;
+      const commit = this.store.selectedCommit()!;
+      return diff
+        ? {
+            diff,
+            mode: 'readonly' as const,
+            note: '',
+            image: imageOf(diff, { kind: 'commit', commit }),
+          }
+        : undefined;
     }
     const sel = this.store.selectedChange();
     const diff = this.workingShown();
@@ -109,6 +132,9 @@ export class DiffPanel {
           ? ('staged' as const)
           : ('unstaged' as const),
       note: sel.staged ? 'no stage' : 'fora do stage',
+      image: imageOf(diff, {
+        kind: sel.untracked ? 'untracked' : sel.staged ? 'staged' : 'unstaged',
+      }),
     };
   });
 
@@ -154,6 +180,9 @@ export class DiffPanel {
     await this.store.run(() => this.ipc.call('lfs_track', { repo, pattern }));
     this.lfsTracked.reload();
   }
+
+  /** Lados da imagem; só muda de identidade quando muda de fato, para não recarregar a imagem a cada status. */
+  protected readonly image = computed(() => this.view()?.image, { equal: sameSides });
 
   protected readonly counts = computed(() => {
     const v = this.view();
