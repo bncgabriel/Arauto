@@ -5,10 +5,13 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
+import type { Capabilities } from './bindings/Capabilities';
+import type { AskpassRequest } from './bindings/AskpassRequest';
 import type { CommitIdentity } from './bindings/CommitIdentity';
 import type { CommitSettings } from './bindings/CommitSettings';
 import type { ConfigEntry } from './bindings/ConfigEntry';
 import type { GitSetup } from './bindings/GitSetup';
+import type { GraphFilter } from './bindings/GraphFilter';
 import type { NetInfo } from './bindings/NetInfo';
 import type { NetProbe } from './bindings/NetProbe';
 import type { CommitStat } from './bindings/CommitStat';
@@ -25,6 +28,7 @@ import type { MyWork } from './bindings/MyWork';
 import type { Comparison } from './bindings/Comparison';
 import type { CreatedPull } from './bindings/CreatedPull';
 import type { MergeMethod } from './bindings/MergeMethod';
+import type { MergePreview } from './bindings/MergePreview';
 import type { NewPull } from './bindings/NewPull';
 import type { PullOptions } from './bindings/PullOptions';
 import type { PullRequest } from './bindings/PullRequest';
@@ -47,6 +51,7 @@ import type { ResetMode } from './bindings/ResetMode';
 import type { SearchHit } from './bindings/SearchHit';
 import type { StashAction } from './bindings/StashAction';
 import type { UndoState } from './bindings/UndoState';
+import type { Worktree } from './bindings/Worktree';
 
 /**
  * Comandos do núcleo Rust: nome → argumentos e retorno. Toda chamada passa por
@@ -97,6 +102,7 @@ interface Commands {
   graph_window: { args: R & { start: number; count: number }; result: ArrayBuffer };
   graph_search: { args: R & { query: string }; result: SearchHit[] };
   graph_index_of: { args: R & { id: string }; result: number | null };
+  set_graph_filter: { args: R & { filter: GraphFilter }; result: RepoSummary };
   repo_status: { args: R; result: RepoStatus };
   file_diff: { args: R & { path: string; staged: boolean; untracked: boolean }; result: FileDiff };
   commit_diff: { args: R & { commit: string }; result: FileDiff[] };
@@ -130,12 +136,20 @@ interface Commands {
   };
   commit_settings: { args: R; result: CommitSettings };
   conflict_file: { args: R & { path: string }; result: string };
+  merge_preview: { args: R & { ours: string; theirs: string }; result: MergePreview };
   rebase_plan: { args: R & { onto: string }; result: PlanCommit[] };
   rebase_interactive: { args: R & { onto: string; steps: RebaseStep[] }; result: void };
   resolve_conflict: { args: R & { path: string; content: string }; result: void };
   checkout: { args: R & { branch: string }; result: void };
   checkout_remote: { args: R & { branch: string }; result: void };
   checkout_detached: { args: R & { rev: string }; result: void };
+  worktrees: { args: R; result: Worktree[] };
+  worktree_add: {
+    args: R & { path: string; branch: string; new_branch: boolean };
+    result: void;
+  };
+  worktree_remove: { args: R & { path: string; force: boolean }; result: void };
+  worktree_prune: { args: R; result: void };
   create_branch: { args: R & { name: string; start: string; switch: boolean }; result: void };
   rename_branch: { args: R & { old: string; new: string }; result: void };
   delete_branch: { args: R & { name: string; force: boolean }; result: void };
@@ -174,6 +188,7 @@ interface Commands {
     result: void;
   };
   forge_my_work: { args: { host: string }; result: MyWork };
+  forge_capabilities: { args: R; result: Capabilities };
   fetch_pull: { args: R & { remote: string; number: number }; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };
@@ -192,12 +207,16 @@ interface Commands {
   fetch: { args: R & { prune?: boolean }; result: void };
   pull: { args: R; result: void };
   push: { args: R & { forceWithLease: boolean }; result: void };
+  paths_missing: { args: { paths: string[] }; result: string[] };
+  askpass_reply: { args: { id: number; answer: string | null }; result: boolean };
 }
 
 /** Eventos emitidos pelo núcleo Rust: nome → carga. */
 interface Events {
   'job://event': JobEvent;
   'repo://changed': RepoChanged;
+  'askpass://request': AskpassRequest;
+  'askpass://close': number;
 }
 
 export class IpcError extends Error {

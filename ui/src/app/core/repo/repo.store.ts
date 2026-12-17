@@ -3,12 +3,22 @@ import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } f
 import type { ErrorCode } from '../ipc/bindings/ErrorCode';
 import type { ForgeAccount } from '../ipc/bindings/ForgeAccount';
 import type { ForgeRepo } from '../ipc/bindings/ForgeRepo';
+import type { GraphFilter } from '../ipc/bindings/GraphFilter';
 import type { RepoStatus } from '../ipc/bindings/RepoStatus';
 import type { RepoSummary } from '../ipc/bindings/RepoSummary';
 import type { UndoState } from '../ipc/bindings/UndoState';
 import { IpcError, IpcService } from '../ipc/ipc.service';
 import { SettingsStore } from '../settings/settings.store';
 import { type ProviderKind, asProviderKind, githubKind } from '../ui/provider';
+import {
+  emptyGraphFilter,
+  isFilterActive,
+  isolateOnly,
+  loadGraphFilter,
+  pruneFilter,
+  saveGraphFilter,
+  toggleVisible,
+} from './graph-filter';
 
 const RECENT_KEY = 'arauto.recentRepos';
 const SESSION_KEY = 'arauto.session';
@@ -74,6 +84,7 @@ export class RepoStore {
   readonly jumpTo = signal<{ index: number } | undefined>(undefined);
   /** Incrementado quando o grafo precisa ser recarregado sem trocar de repositório. */
   readonly graphVersion = signal(0);
+  readonly graphFilter = signal<GraphFilter>(emptyGraphFilter());
 
   readonly busy = signal(false);
   readonly error = signal<string | undefined>(undefined);
@@ -251,6 +262,13 @@ export class RepoStore {
       const next = await this.ipc.call('repo_status', { repo: r.id });
       // Status igual ao atual não redesenha nada (o watcher avisa com folga).
       if (JSON.stringify(next) !== JSON.stringify(this.status())) this.status.set(next);
+      const branchNames = next.refs
+        .filter((ref) => ref.kind === 'local' || ref.kind === 'remote')
+        .map((ref) => ref.name);
+      const pruned = pruneFilter(this.graphFilter(), branchNames);
+      if (pruned !== this.graphFilter()) {
+        void this.applyGraphFilter(pruned);
+      }
     } catch (e) {
       this.error.set(e instanceof IpcError ? e.message : String(e));
     }
@@ -261,6 +279,34 @@ export class RepoStore {
     if (!r) return;
     const updated = await this.ipc.call('repo_refresh', { repo: r.id });
     if (this.repo()?.id !== r.id) return;
+    this.repo.set(updated);
+    this.graphVersion.update((v) => v + 1);
+  }
+
+  async toggleBranchVisible(name: string): Promise<void> {
+    const res = toggleVisible(this.graphFilter(), name, this.currentBranch());
+    if (res.blocked) {
+      this.error.set(res.blocked);
+      return;
+    }
+    await this.applyGraphFilter(res.filter);
+  }
+
+  async isolateBranch(name: string): Promise<void> {
+    await this.applyGraphFilter(isolateOnly(this.graphFilter(), name));
+  }
+
+  async showAllBranches(): Promise<void> {
+    await this.applyGraphFilter(emptyGraphFilter());
+  }
+
+  private async applyGraphFilter(filter: GraphFilter): Promise<void> {
+    const r = this.repo();
+    if (!r) return;
+    this.graphFilter.set(filter);
+    saveGraphFilter(localStorage, r.path, filter);
+    const updated = await this.run(() => this.ipc.call('set_graph_filter', { repo: r.id, filter }));
+    if (!updated || this.repo()?.id !== r.id) return;
     this.repo.set(updated);
     this.graphVersion.update((v) => v + 1);
   }
@@ -307,6 +353,8 @@ export class RepoStore {
     if (previous) void this.ipc.call('repo_close', { repo: previous.id });
     if (previous?.path !== opened.path) this.view.set('history');
     this.repo.set(opened);
+    const savedFilter = loadGraphFilter(localStorage, opened.path);
+    this.graphFilter.set(savedFilter);
     this.selectedCommit.set(undefined);
     this.selectedChange.set(undefined);
     this.selectedCommitFile.set(undefined);
@@ -315,6 +363,9 @@ export class RepoStore {
       this.tabs.update((t) => [...t, { path: opened.path, name: opened.name }]);
     }
     await Promise.all([this.reloadStatus(), this.loadForge(opened.id)]);
+    if (isFilterActive(savedFilter) && this.repo()?.id === opened.id) {
+      await this.applyGraphFilter(savedFilter);
+    }
     const forge = this.forge();
     const provider = forge ? githubKind(forge.host) : undefined;
     this.tabs.update((t) => t.map((x) => (x.path === opened.path ? { ...x, provider } : x)));
@@ -378,6 +429,17 @@ export class RepoStore {
 
   forget(path: string): void {
     const list = this.recent().filter((r) => r.path !== path);
+    this.recent.set(list);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  }
+
+  /**
+   * Põe de volta em Recentes um repositório que saiu da lista (ex.: ao
+   * desfavoritar). Vai para o fim, com data zerada; se a lista está cheia, sai o último.
+   */
+  rememberRecent(path: string, name: string): void {
+    if (this.recent().some((r) => r.path === path)) return;
+    const list = [...this.recent().slice(0, MAX_RECENT - 1), { path, name, openedAt: 0 }];
     this.recent.set(list);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   }

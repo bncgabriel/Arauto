@@ -6,6 +6,7 @@ import {
   input,
   model,
   output,
+  signal,
 } from '@angular/core';
 
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -22,8 +23,10 @@ import {
   type Density,
   type Theme,
   SettingsStore,
+  slug,
   suggestedKey,
 } from '../../core/settings/settings.store';
+import { parseTheme, serializeTheme } from '../../core/settings/theme-json';
 import { exactTime } from '../../core/ui/format';
 import { ProviderBadge } from '../../core/ui/provider';
 import { GitSettings } from './git-settings';
@@ -107,6 +110,43 @@ export class SettingsPage {
   ];
   protected readonly sampleRelative = 'há 2 horas';
   protected readonly sampleExact = exactTime(Date.now() / 1000 - 7200);
+  protected readonly themeFeedback = signal<{
+    text: string;
+    warnings: string[];
+    error?: boolean;
+  } | null>(null);
+
+  protected async onThemeFile(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const res = parseTheme(await file.text());
+    if (res.error || !res.theme) {
+      this.themeFeedback.set({
+        text: res.error ?? 'Tema inválido.',
+        warnings: [],
+        error: true,
+      });
+      return;
+    }
+    this.settings.importTheme(res.theme);
+    this.themeFeedback.set({
+      text: `Tema “${res.theme.name}” aplicado.`,
+      warnings: res.warnings,
+    });
+  }
+
+  protected exportTheme(): void {
+    const theme = this.settings.currentTheme();
+    const blob = new Blob([serializeTheme(theme)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug(theme.name) || 'tema'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   protected checked(event: Event): boolean {
     return (event.target as HTMLInputElement).checked;

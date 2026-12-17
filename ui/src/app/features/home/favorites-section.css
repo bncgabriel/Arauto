@@ -1,0 +1,91 @@
+:host {
+  display: contents;
+}
+
+.favorites {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.section-label {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.fav-row {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.fav-row:hover {
+  background: var(--surface-sunken);
+}
+
+.fav-row.gone {
+  opacity: 0.55;
+}
+
+.fav-open {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 12px;
+  min-width: 0;
+  height: 48px;
+  padding: 0 12px;
+  border: 0;
+  text-align: left;
+}
+
+.fav-open:hover:not(:disabled) {
+  background: none;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.fav-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fav-name {
+  font-weight: 500;
+}
+
+.fav-path {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.star {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.star.on {
+  color: var(--accent);
+}
+
+.fav-row .small.ghost {
+  margin-right: 6px;
+}

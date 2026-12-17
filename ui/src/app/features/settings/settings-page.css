@@ -444,3 +444,31 @@ input[role='switch']:disabled {
   padding: 6px 8px;
   resize: vertical;
 }
+
+.theme-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.theme-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--success);
+  border-radius: 8px;
+  background: var(--success-bg);
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.theme-notice.error {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.theme-notice ul {
+  margin: 0;
+  padding-left: 18px;
+}

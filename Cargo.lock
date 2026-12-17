@@ -74,6 +74,7 @@ dependencies = [
  "arauto-repo",
  "arauto-store",
  "base64 0.22.1",
+ "getrandom 0.3.4",
  "keyring",
  "notify",
  "serde",
@@ -106,6 +107,7 @@ name = "arauto-forge"
 version = "0.1.0"
 dependencies = [
  "arauto-core",
+ "async-trait",
  "reqwest",
  "serde",
  "serde_json",
@@ -146,7 +148,11 @@ dependencies = [
  "arauto-git",
  "arauto-graph",
  "gix",
+ "insta",
+ "serde",
+ "serde_json",
  "tempfile",
+ "ts-rs",
 ]
 
 [[package]]

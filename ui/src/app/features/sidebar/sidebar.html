@@ -64,6 +64,7 @@
       <div
         class="item"
         [class.head]="r.is_head"
+        [class.hidden-branch]="!branchVisible(r.name)"
         [class.drop-target]="drag.accepts(r.name)"
         draggable="true"
         (dragstart)="drag.start($event, r.name)"
@@ -85,6 +86,20 @@
         >
           <span class="dot" [style.background]="dot(r.name)"></span>
           <span class="label">{{ r.name }}</span>
+          @if (conflictsWithRemote(r.name).length) {
+            <span
+              class="conflict-warn"
+              role="img"
+              [title]="conflictTitle(r)"
+              [attr.aria-label]="conflictTitle(r)"
+              >⚠</span
+            >
+          }
+          @if (usedBy(r.name); as w) {
+            <span class="wt-tag" [title]="'Em uso na worktree ' + w.path">
+              em {{ worktreeLabel(w) }}
+            </span>
+          }
           <span class="track" [class.gone]="r.upstream_gone">
             @if (r.upstream_gone) {
               upstream apagado
@@ -97,6 +112,16 @@
               }
             }
           </span>
+        </button>
+        <button
+          type="button"
+          class="eye"
+          [class.off]="!branchVisible(r.name)"
+          [attr.aria-label]="branchVisible(r.name) ? 'Ocultar branch' : 'Mostrar branch'"
+          [title]="branchVisible(r.name) ? 'Ocultar no grafo' : 'Mostrar no grafo'"
+          (click)="toggleVisible(r, $event)"
+        >
+          {{ branchVisible(r.name) ? '👁' : '◌' }}
         </button>
         <button
           type="button"
@@ -118,6 +143,13 @@
               </button>
             }
             <button type="button" role="menuitem" (click)="rename(r)">Renomear…</button>
+            <button type="button" role="menuitem" (click)="toggleVisible(r)">
+              {{ branchVisible(r.name) ? 'Ocultar' : 'Mostrar' }}
+            </button>
+            <button type="button" role="menuitem" (click)="isolate(r)">Mostrar só esta</button>
+            @if (filterActive()) {
+              <button type="button" role="menuitem" (click)="showAll()">Mostrar todas</button>
+            }
             @if (!r.is_head) {
               <button type="button" role="menuitem" class="danger-text" (click)="remove(r)">
                 Apagar…
@@ -137,6 +169,7 @@
       @for (r of remotes(); track r.full_name) {
         <div
           class="item"
+          [class.hidden-branch]="!branchVisible(r.name)"
           draggable="true"
           (dragstart)="drag.start($event, r.name)"
           (dragend)="drag.end()"
@@ -153,6 +186,16 @@
           </button>
           <button
             type="button"
+            class="eye"
+            [class.off]="!branchVisible(r.name)"
+            [attr.aria-label]="branchVisible(r.name) ? 'Ocultar branch' : 'Mostrar branch'"
+            [title]="branchVisible(r.name) ? 'Ocultar no grafo' : 'Mostrar no grafo'"
+            (click)="toggleVisible(r, $event)"
+          >
+            {{ branchVisible(r.name) ? '👁' : '◌' }}
+          </button>
+          <button
+            type="button"
             class="more"
             aria-label="Ações da branch remota"
             (click)="toggleMenu($event, r.full_name)"
@@ -161,6 +204,13 @@
           </button>
           @if (menu() === r.full_name) {
             <div class="menu" role="menu">
+              <button type="button" role="menuitem" (click)="toggleVisible(r)">
+                {{ branchVisible(r.name) ? 'Ocultar' : 'Mostrar' }}
+              </button>
+              <button type="button" role="menuitem" (click)="isolate(r)">Mostrar só esta</button>
+              @if (filterActive()) {
+                <button type="button" role="menuitem" (click)="showAll()">Mostrar todas</button>
+              }
               <button type="button" role="menuitem" (click)="switchTo(r)">Trocar para ela</button>
               <button type="button" role="menuitem" (click)="merge(r)">
                 Merge em {{ store.currentBranch() ?? 'HEAD' }}
@@ -237,6 +287,73 @@
             </div>
           }
         </div>
+      }
+    </details>
+    <details open>
+      <summary>
+        <span>Worktrees</span><span class="count">{{ worktrees().length }}</span>
+      </summary>
+      @for (w of worktrees(); track w.path) {
+        <div class="item" [class.head]="w.current" (contextmenu)="toggleMenu($event, w.path)">
+          <button
+            type="button"
+            class="name"
+            [disabled]="w.current || w.prunable"
+            (click)="openWorktree(w)"
+            [title]="
+              w.path +
+              (w.current ? '\nAberta nesta aba.' : '\nClique para abrir em nova aba.') +
+              (w.locked ? '\nTravada' + (w.lock_reason ? ': ' + w.lock_reason : '') : '') +
+              (w.prunable ? '\nPasta não encontrada.' : '')
+            "
+          >
+            <span class="label">{{ worktreeLabel(w) }}</span>
+            <span class="track" [class.gone]="w.prunable">
+              @if (w.prunable) {
+                órfã
+              } @else if (w.locked) {
+                travada
+              } @else {
+                {{ w.branch ?? (w.bare ? 'bare' : 'HEAD solto') }}
+              }
+            </span>
+          </button>
+          @if (!w.main && !w.current && !w.prunable) {
+            <button
+              type="button"
+              class="more"
+              aria-label="Ações da worktree"
+              (click)="toggleMenu($event, w.path)"
+            >
+              ⋯
+            </button>
+          }
+          @if (menu() === w.path) {
+            <div class="menu" role="menu">
+              @if (!w.prunable) {
+                <button type="button" role="menuitem" (click)="openWorktree(w)">
+                  Abrir em nova aba
+                </button>
+              }
+              @if (!w.main && !w.current && !w.prunable) {
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="danger-text"
+                  (click)="removeWorktree(w)"
+                >
+                  Remover…
+                </button>
+              }
+            </div>
+          }
+        </div>
+      }
+      <button type="button" class="add" (click)="addWorktree()">+ Nova worktree</button>
+      @if (orphans() > 0) {
+        <button type="button" class="add" (click)="pruneWorktrees()">
+          Limpar órfãs ({{ orphans() }})
+        </button>
       }
     </details>
   </section>

@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 
 import { IpcService } from '../../core/ipc/ipc.service';
+import { FavoritesStore, paletteRepos } from '../../core/repo/favorites';
 import { RepoStore } from '../../core/repo/repo.store';
 import { laneFor, shortPath } from '../../core/ui/format';
 import { match, type MatchPart } from './palette-match';
@@ -50,6 +51,7 @@ const LIMIT = 6;
 export class Palette {
   private readonly ipc = inject(IpcService);
   private readonly store = inject(RepoStore);
+  private readonly favorites = inject(FavoritesStore);
 
   readonly commands = input<PaletteCommand[]>([]);
   /** Texto inicial (ex.: ">" para abrir já filtrando comandos). */
@@ -101,7 +103,22 @@ export class Palette {
     };
 
     if (!only) {
-      const tabs = this.store.tabs();
+      const { favorites, tabs, recent } = paletteRepos(
+        this.store.tabs(),
+        this.store.recent(),
+        this.favorites.favorites(),
+      );
+      add(
+        'Favoritos',
+        favorites.map((f) => ({
+          key: 'fav:' + f.path,
+          meta: shortPath(f.path),
+          hint: 'Abrir',
+          dot: laneFor(f.name),
+          run: () => this.store.open(f.path),
+        })),
+        (i) => favorites[i].name,
+      );
       add(
         'Abas abertas',
         tabs.map((t, i) => ({
@@ -115,8 +132,6 @@ export class Palette {
         })),
         (i) => tabs[i].name,
       );
-      const open = new Set(tabs.map((t) => t.path));
-      const recent = this.store.recent().filter((r) => !open.has(r.path));
       add(
         'Recentes',
         recent.map((r) => ({

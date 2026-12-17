@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 
 import { IpcService } from '../ipc/ipc.service';
 import { DialogService } from '../ui/dialog.service';
+import { previewMessage } from './merge-preview';
 import { RepoStore } from './repo.store';
 
 const MIME = 'application/x-arauto-branch';
@@ -67,11 +68,16 @@ export class BranchDrag {
     const repo = this.store.repo();
     if (!repo) return;
     const switching = this.store.currentBranch() !== target;
+    const preview = await this.ipc
+      .call('merge_preview', { repo: repo.id, ours: target, theirs: source })
+      .catch(() => undefined);
+    const verdict = previewMessage(preview);
     const r = await this.dialogs.open({
       title: `Merge de ${source} em ${target}`,
       message:
         (switching ? `O Arauto troca para ${target} (git switch) antes do merge.\n` : '') +
-        'Se houver conflito, o merge para para você resolver e nada é enviado.',
+        'Se houver conflito, o merge para para você resolver e nada é enviado.' +
+        (verdict ? `\n${verdict}` : ''),
       fields: [],
       checks: [
         { label: 'Sempre criar um commit de merge (--no-ff)', value: true },

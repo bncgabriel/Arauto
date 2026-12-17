@@ -1,6 +1,7 @@
 //! App Tauri: comandos IPC finos sobre os crates do Arauto. Nenhuma regra de
 //! negócio mora aqui; cada comando só traduz entre a interface e os crates.
 
+pub mod askpass;
 mod commands;
 mod credential;
 mod network;
@@ -77,8 +78,43 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let git = tauri::async_runtime::block_on(GitCli::discover())
-                .map(|g| g.with_credential_helper(credential::helper_command()));
+            let runs = std::sync::Arc::new(arauto_git::AskpassRuns::default());
+            let req_handle = app.handle().clone();
+            let close_handle = app.handle().clone();
+            let broker = std::sync::Arc::new(askpass::Broker::new(
+                move |req| {
+                    let _ = req_handle.emit(askpass::REQUEST_EVENT, req);
+                },
+                move |id| {
+                    let _ = close_handle.emit(askpass::CLOSE_EVENT, id);
+                },
+                std::time::Duration::from_secs(120),
+                runs.clone(),
+            ));
+            let askpass_server =
+                tauri::async_runtime::block_on(async { askpass::start(broker.clone()) });
+            let askpass_cfg = match (&askpass_server, std::env::current_exe()) {
+                (Ok(srv), Ok(exe)) => Some(arauto_git::Askpass::new(
+                    exe,
+                    srv.endpoint(),
+                    srv.token(),
+                    runs,
+                )),
+                (Err(e), _) => {
+                    tracing::warn!(error = %e, "falha ao iniciar servidor de askpass");
+                    None
+                }
+                _ => None,
+            };
+            if let Ok(srv) = askpass_server {
+                app.manage(srv);
+            }
+            app.manage(broker);
+
+            let git = tauri::async_runtime::block_on(GitCli::discover()).map(|g| {
+                g.with_credential_helper(credential::helper_command())
+                    .with_askpass(askpass_cfg)
+            });
             if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
                 tracing::info!("renderizador DMA-BUF do WebKit desligado");
             }

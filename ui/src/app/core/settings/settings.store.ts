@@ -2,6 +2,7 @@ import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angul
 
 import { setDateStyle } from '../ui/format';
 import { type Profile, profileFor } from './profiles';
+import { THEME_TOKENS, type ThemeFile, readTheme } from './theme-json';
 
 const KEY = 'arauto.settings';
 
@@ -71,6 +72,10 @@ export interface Settings {
   /** Valor de {PROJETO} por nome de repositório. */
   projectKeys: Record<string, string>;
   rules: BranchRules;
+  /** Temas importados de JSON. */
+  importedThemes: ThemeFile[];
+  /** Nome do tema importado em uso ('' = nenhum). */
+  activeTheme: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -103,6 +108,8 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultType: 'feature',
   projectKeys: {},
   rules: { slugTitle: true, limit60: true },
+  importedThemes: [],
+  activeTheme: '',
 };
 
 /** Valores das variáveis de um padrão; as ausentes saem do nome. */
@@ -167,8 +174,15 @@ export class SettingsStore {
     typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined;
   private readonly systemDark = signal(this.media?.matches ?? true);
 
-  /** Tema em uso, já resolvido. */
+  /** Tema importado em uso, se houver. */
+  readonly activeFile = computed(() =>
+    this.value().importedThemes.find((t) => t.name === this.value().activeTheme),
+  );
+
+  /** Tema em uso, já resolvido. Tema importado em uso manda a própria base. */
   readonly appliedTheme = computed<'dark' | 'light'>(() => {
+    const active = this.activeFile();
+    if (active) return active.base;
     const t = this.value().theme;
     return t === 'system' ? (this.systemDark() ? 'dark' : 'light') : t;
   });
@@ -187,16 +201,49 @@ export class SettingsStore {
       const root = document.documentElement;
       root.dataset['theme'] = this.appliedTheme();
       root.dataset['density'] = s.density;
+      for (const token of THEME_TOKENS) root.style.removeProperty(token);
       root.style.setProperty('--accent', s.accent);
       root.style.setProperty('--code-size', `${s.codeSize}px`);
       if (s.codeFont === 'system') root.style.setProperty('--font-mono', 'ui-monospace, monospace');
       else root.style.removeProperty('--font-mono');
+      const active = this.activeFile();
+      if (active) {
+        for (const [k, v] of Object.entries(active.tokens)) root.style.setProperty(k, v);
+      }
       setDateStyle(s.dateStyle);
     });
   }
 
   update(change: Partial<Settings>): void {
     this.value.update((s) => ({ ...s, ...change }));
+  }
+
+  /** Importa (ou substitui pelo nome) um tema e já o coloca em uso. */
+  importTheme(theme: ThemeFile): void {
+    this.value.update((s) => ({
+      ...s,
+      importedThemes: [...s.importedThemes.filter((t) => t.name !== theme.name), theme],
+      activeTheme: theme.name,
+    }));
+  }
+
+  /** Seleciona um tema importado pelo nome (`''` volta ao tema padrão). */
+  useTheme(name: string): void {
+    this.update({ activeTheme: name });
+  }
+
+  /** Remove um tema importado; se estava em uso, volta ao tema padrão. */
+  deleteTheme(name: string): void {
+    this.value.update((s) => ({
+      ...s,
+      importedThemes: s.importedThemes.filter((t) => t.name !== name),
+      activeTheme: s.activeTheme === name ? '' : s.activeTheme,
+    }));
+  }
+
+  /** Tema pronto para exportar (o importado em uso, ou um esqueleto do tema atual). */
+  currentTheme(): ThemeFile {
+    return this.activeFile() ?? { name: 'Tema atual', base: this.appliedTheme(), tokens: {} };
   }
 
   /** Perfil em uso no repositório da pasta dada. */
@@ -227,6 +274,15 @@ function load(): Settings {
   if (!/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULT_SETTINGS.accent;
   // Pasta escolhida antes no diálogo de clone, quando ainda não era configuração.
   s.cloneDir ||= localStorage.getItem('arauto.cloneBase') ?? '';
+  s.importedThemes = Array.isArray(s.importedThemes)
+    ? s.importedThemes.map((t) => readTheme(t).theme).filter((t): t is ThemeFile => !!t)
+    : [];
+  if (
+    typeof s.activeTheme !== 'string' ||
+    !s.importedThemes.some((t) => t.name === s.activeTheme)
+  ) {
+    s.activeTheme = '';
+  }
   return s;
 }
 

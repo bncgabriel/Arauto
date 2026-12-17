@@ -285,11 +285,72 @@
               role="radio"
               class="choice"
               [attr.aria-checked]="s.theme === t[0]"
-              (click)="settings.update({ theme: t[0] })"
+              (click)="settings.update({ theme: t[0], activeTheme: '' })"
             >
               <span class="swatch-theme" [attr.data-preview]="t[0]" aria-hidden="true"></span>
               {{ t[1] }}
             </button>
+          }
+        </div>
+      </section>
+
+      <section>
+        <h2>Temas personalizados</h2>
+        <p class="muted">
+          Um JSON com as cores que substituem as do tema. Cores inválidas e tokens desconhecidos são
+          ignorados, com aviso.
+        </p>
+        <div class="theme-actions">
+          <input
+            #themeInput
+            type="file"
+            accept=".json,application/json"
+            hidden
+            (change)="onThemeFile($event)"
+          />
+          <button type="button" class="small" (click)="themeInput.click()">Importar tema…</button>
+          <button type="button" class="small" (click)="exportTheme()">Exportar tema atual</button>
+        </div>
+        @if (themeFeedback(); as fb) {
+          <div class="theme-notice" role="status" [class.error]="fb.error">
+            <span>{{ fb.text }}</span>
+            @if (fb.warnings.length) {
+              <ul>
+                @for (w of fb.warnings; track $index) {
+                  <li>{{ w }}</li>
+                }
+              </ul>
+            }
+          </div>
+        }
+        <div class="table">
+          @for (t of s.importedThemes; track t.name) {
+            <div class="tr">
+              <span class="grow">
+                {{ t.name }}
+                <span class="hint">{{ t.base === 'light' ? 'base clara' : 'base escura' }}</span>
+              </span>
+              @if (s.activeTheme === t.name) {
+                <span class="badge">Em uso</span>
+              }
+              <button
+                type="button"
+                class="small"
+                [disabled]="s.activeTheme === t.name"
+                (click)="settings.useTheme(t.name)"
+              >
+                Usar
+              </button>
+              <button
+                type="button"
+                class="small danger-text"
+                (click)="settings.deleteTheme(t.name)"
+              >
+                Excluir
+              </button>
+            </div>
+          } @empty {
+            <div class="tr muted">Nenhum tema importado.</div>
           }
         </div>
       </section>

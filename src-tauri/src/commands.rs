@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use arauto_core::{AppError, ErrorCode, JobContext, JobId, JobKind};
 use arauto_forge::{
-    AccountRepo, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, ForgeAccount, ForgeRepo,
-    GITHUB_CLIENT_ID, GITHUB_SCOPES, GitHub, Issue, IssueOptions, IssueState, JobLog, Label,
-    MergeMethod, Milestone, MyWork, NewIssue, NewPull, PipelineJob, PipelineRun, Poll, PrComment,
-    PrCommit, PrReview, PullRequest, ReviewEvent, login_http_client, parse_remote,
+    AccountRepo, Capabilities, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, Forge,
+    ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES, Issue, IssueOptions, IssueState,
+    JobLog, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PipelineJob, PipelineRun,
+    Poll, PrComment, PrCommit, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent, forge_for,
+    forge_for_host, login_http_client, parse_remote, unsupported_provider,
 };
 use arauto_git::GitCli;
 use arauto_git::config;
@@ -21,7 +22,8 @@ use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
 use arauto_git::undo::{self, UndoHistory, UndoState};
-use arauto_repo::RepoSession;
+use arauto_git::worktree::{self, Worktree};
+use arauto_repo::{GraphFilter, RepoSession};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use ts_rs::TS;
@@ -56,6 +58,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         graph_window,
         graph_search,
         graph_index_of,
+        set_graph_filter,
         repo_status,
         file_diff,
         commit_diff,
@@ -82,12 +85,17 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::network::cert_remove,
         crate::network::network_test,
         conflict_file,
+        merge_preview,
         rebase_plan,
         rebase_interactive,
         resolve_conflict,
         checkout,
         checkout_remote,
         checkout_detached,
+        worktrees,
+        worktree_add,
+        worktree_remove,
+        worktree_prune,
         create_branch,
         rename_branch,
         delete_branch,
@@ -135,7 +143,19 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_job_rerun,
         fetch_pull,
         forge_my_work,
+        paths_missing,
+        forge_capabilities,
+        askpass_reply,
     ]
+}
+
+#[tauri::command]
+fn askpass_reply(
+    id: u32,
+    answer: Option<String>,
+    broker: State<'_, std::sync::Arc<crate::askpass::Broker>>,
+) -> bool {
+    broker.reply(id, answer)
 }
 
 #[tauri::command]
@@ -177,8 +197,16 @@ fn user_path(input: &str) -> PathBuf {
 }
 
 async fn load_session(path: PathBuf, ctx: Option<JobContext>) -> Result<Arc<RepoSession>> {
+    load_session_filtered(path, GraphFilter::default(), ctx).await
+}
+
+async fn load_session_filtered(
+    path: PathBuf,
+    filter: GraphFilter,
+    ctx: Option<JobContext>,
+) -> Result<Arc<RepoSession>> {
     tauri::async_runtime::spawn_blocking(move || {
-        RepoSession::open(&path, |n| {
+        RepoSession::open_filtered(&path, &filter, |n| {
             if let Some(ctx) = &ctx {
                 ctx.progress(format!("{n} commits lidos"), None);
             }
@@ -239,8 +267,9 @@ fn repo_close(state: State<'_, AppState>, repo: u32) {
 /// Recalcula o grafo (refs mudaram) mantendo o mesmo id.
 #[tauri::command]
 async fn repo_refresh(state: State<'_, AppState>, repo: u32) -> Result<RepoSummary> {
-    let path = state.session(repo)?.path().to_owned();
-    let session = load_session(path, None).await?;
+    let current = state.session(repo)?;
+    let session =
+        load_session_filtered(current.path().to_owned(), current.filter().clone(), None).await?;
     let summary = state.summary(repo, &session);
     if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
         open.session = session;
@@ -395,6 +424,33 @@ async fn graph_index_of(state: State<'_, AppState>, repo: u32, id: String) -> Re
     tauri::async_runtime::spawn_blocking(move || session.index_of(&id).map(|i| i as u32))
         .await
         .map_err(internal)
+}
+
+/// Esconde ou isola branches no grafo e recalcula as linhas. O HEAD nunca é
+/// ocultado: pedir isso é recusado. Avisa a interface com `repo://changed`.
+#[tauri::command]
+async fn set_graph_filter(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    filter: GraphFilter,
+) -> Result<RepoSummary> {
+    let current = state.session(repo)?;
+    current.check_filter(&filter)?;
+    let session = load_session_filtered(current.path().to_owned(), filter, None).await?;
+    let summary = state.summary(repo, &session);
+    if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
+        open.session = session;
+    }
+    let _ = app.emit(
+        REPO_CHANGED,
+        RepoChanged {
+            repo,
+            refs: true,
+            files: false,
+        },
+    );
+    Ok(summary)
 }
 
 // --- Leituras ---
@@ -560,6 +616,18 @@ async fn conflict_file(state: State<'_, AppState>, repo: u32, path: String) -> R
     ops::read_conflicted(&state.git()?, &root, &path).await
 }
 
+/// Prevê, sem mexer em nada, se o merge de `theirs` em `ours` dá conflito.
+#[tauri::command]
+async fn merge_preview(
+    state: State<'_, AppState>,
+    repo: u32,
+    ours: String,
+    theirs: String,
+) -> Result<ops::MergePreview> {
+    let root = state.session(repo)?.path().to_owned();
+    ops::merge_preview(&state.git()?, &root, &ours, &theirs).await
+}
+
 /// Commits que entram num rebase sobre `onto`.
 #[tauri::command]
 async fn rebase_plan(
@@ -614,6 +682,33 @@ where
             pending,
         );
     }
+    refresh_and_notify(app, state, repo).await;
+    result
+}
+
+/// Como `write`, mas sem entrar no histórico de desfazer, que é zerado no
+/// fim: desfazer uma operação anterior poderia apagar uma branch que uma
+/// worktree ainda usa.
+async fn write_plain<F, Fut>(
+    app: &AppHandle,
+    state: &AppState,
+    repo: u32,
+    label: &str,
+    f: F,
+) -> Result<()>
+where
+    F: FnOnce(GitCli, PathBuf) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    let path = state.session(repo)?.path().to_owned();
+    let git = state.git_for(&path)?;
+    let key = path.display().to_string();
+    let (_, handle) = state.jobs.submit(key, JobKind::Write, label, {
+        let path = path.clone();
+        move |_ctx| f(git, path)
+    });
+    let result = handle.await.map_err(internal)?;
+    state.undo.lock().unwrap().entry(path).or_default().clear();
     refresh_and_notify(app, state, repo).await;
     result
 }
@@ -720,8 +815,9 @@ async fn undo_step(app: &AppHandle, state: &AppState, repo: u32, redo: bool) -> 
 }
 
 async fn repo_refresh_inner(state: &AppState, repo: u32) -> Result<()> {
-    let path = state.session(repo)?.path().to_owned();
-    let session = load_session(path, None).await?;
+    let current = state.session(repo)?;
+    let session =
+        load_session_filtered(current.path().to_owned(), current.filter().clone(), None).await?;
     if let Some(open) = state.repos.lock().unwrap().get_mut(&repo) {
         open.session = session;
     }
@@ -771,6 +867,59 @@ write_cmd!(apply_lines, "Aplicar linhas", (path: String, index: u32, header: Str
 });
 write_cmd!(checkout, "Trocar de branch", (branch: String), |git, root| ops::checkout(&git, &root, &branch));
 write_cmd!(checkout_remote, "Trocar de branch", (branch: String), |git, root| ops::checkout_remote(&git, &root, &branch));
+#[tauri::command]
+async fn worktrees(state: State<'_, AppState>, repo: u32) -> Result<Vec<Worktree>> {
+    let root = state.session(repo)?.path().to_owned();
+    worktree::list_worktrees(&state.git()?, &root).await
+}
+
+#[tauri::command]
+async fn worktree_add(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    branch: String,
+    new_branch: bool,
+) -> Result<()> {
+    let target = user_path(&path);
+    write_plain(&app, &state, repo, "Criar worktree", move |git, root| async move {
+        worktree::add(&git, &root, &target, &branch, new_branch).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn worktree_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    force: bool,
+) -> Result<()> {
+    let target = user_path(&path);
+    write_plain(
+        &app,
+        &state,
+        repo,
+        "Remover worktree",
+        move |git, root| async move { worktree::remove(&git, &root, &target, force).await },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn worktree_prune(app: AppHandle, state: State<'_, AppState>, repo: u32) -> Result<()> {
+    write_plain(
+        &app,
+        &state,
+        repo,
+        "Limpar worktrees órfãs",
+        |git, root| async move { worktree::prune(&git, &root).await },
+    )
+    .await
+}
+
 write_cmd!(checkout_detached, "Trocar de branch", (rev: String), |git, root| ops::checkout_detached(&git, &root, &rev));
 write_cmd!(create_branch, "Criar branch", (name: String, start: String, switch: bool),
     |git, root| ops::create_branch(&git, &root, &name, &start, switch));
@@ -893,6 +1042,160 @@ async fn merge_into(
 mod tests {
     use super::*;
 
+    /// Provedor falso: prova que os comandos dependem só da trait `Forge`.
+    struct FakeForge {
+        people: std::result::Result<Vec<arauto_forge::Collaborator>, AppError>,
+    }
+
+    #[arauto_forge::async_trait]
+    impl Forge for FakeForge {
+        fn provider(&self) -> Provider {
+            Provider::GitHub
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                draft: false,
+                auto_merge: false,
+                merge_after: true,
+                reviewers_teams: false,
+                device_flow: false,
+            }
+        }
+        async fn user(&self) -> Result<ForgeAccount> {
+            unimplemented!()
+        }
+        async fn repos(&self) -> Result<Vec<AccountRepo>> {
+            unimplemented!()
+        }
+        async fn issues(
+            &self,
+            _: &str,
+            _: &str,
+            _: IssueState,
+            _: Option<&str>,
+        ) -> Result<Vec<Issue>> {
+            unimplemented!()
+        }
+        async fn assign_issue(&self, _: &str, _: &str, _: u32, _: &str) -> Result<Issue> {
+            unimplemented!()
+        }
+        async fn create_issue(&self, _: &str, _: &str, _: &NewIssue) -> Result<Issue> {
+            unimplemented!()
+        }
+        async fn issue_options(&self, owner: &str, repo: &str) -> Result<IssueOptions> {
+            assert_eq!((owner, repo), ("octo", "app"));
+            Ok(IssueOptions {
+                labels: vec![Label {
+                    name: "bug".into(),
+                    color: "d73a4a".into(),
+                }],
+                milestones: vec![Milestone {
+                    number: 1,
+                    title: "v1".into(),
+                }],
+            })
+        }
+        async fn my_work(&self) -> Result<MyWork> {
+            unimplemented!()
+        }
+        async fn pulls(&self, _: &str, _: &str, _: IssueState) -> Result<Vec<PullRequest>> {
+            unimplemented!()
+        }
+        async fn pull(&self, _: &str, _: &str, _: u32) -> Result<arauto_forge::PrDetails> {
+            unimplemented!()
+        }
+        async fn create_pull(&self, _: &str, _: &str, _: &NewPull) -> Result<CreatedPull> {
+            unimplemented!()
+        }
+        async fn compare(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Comparison> {
+            unimplemented!()
+        }
+        async fn collaborators(&self, _: &str, _: &str) -> Result<Vec<arauto_forge::Collaborator>> {
+            self.people.clone()
+        }
+        async fn comment(&self, _: &str, _: &str, _: u32, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn review(&self, _: &str, _: &str, _: u32, _: ReviewEvent, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn merge(
+            &self,
+            _: &str,
+            _: &str,
+            _: u32,
+            _: MergeMethod,
+            _: Option<&str>,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn runs(&self, _: &str, _: &str) -> Result<Vec<PipelineRun>> {
+            unimplemented!()
+        }
+        async fn run_jobs(&self, _: &str, _: &str, _: u64) -> Result<Vec<PipelineJob>> {
+            unimplemented!()
+        }
+        async fn job_log(&self, _: &str, _: &str, _: u64) -> Result<JobLog> {
+            unimplemented!()
+        }
+        async fn cancel_run(&self, _: &str, _: &str, _: u64) -> Result<()> {
+            unimplemented!()
+        }
+        async fn rerun_failed(&self, _: &str, _: &str, _: u64) -> Result<()> {
+            unimplemented!()
+        }
+        async fn rerun_job(&self, _: &str, _: &str, _: u64) -> Result<()> {
+            unimplemented!()
+        }
+    }
+
+    fn fake_repo() -> ForgeRepo {
+        ForgeRepo {
+            host: "github.com".into(),
+            owner: "octo".into(),
+            name: "app".into(),
+            remote: "origin".into(),
+            web_url: "https://github.com/octo/app".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn pull_options_use_only_the_forge_trait() {
+        let forge: Box<dyn Forge> = Box::new(FakeForge {
+            people: Ok(vec![arauto_forge::Collaborator {
+                login: "ana".into(),
+            }]),
+        });
+        let o = pull_options_from(forge.as_ref(), &fake_repo(), Some("modelo".into()))
+            .await
+            .unwrap();
+        assert_eq!(o.labels[0].name, "bug");
+        assert_eq!(o.milestones[0].title, "v1");
+        assert_eq!(o.people, ["ana"]);
+        assert_eq!(o.template.as_deref(), Some("modelo"));
+        assert_eq!(o.remote, "origin");
+    }
+
+    #[tokio::test]
+    async fn pull_options_go_on_without_collaborators() {
+        let forge = FakeForge {
+            people: Err(AppError::new(ErrorCode::Forge, "sem permissão")),
+        };
+        let o = pull_options_from(&forge, &fake_repo(), None).await.unwrap();
+        assert!(o.people.is_empty());
+        assert_eq!(o.labels.len(), 1);
+    }
+
+    #[test]
+    fn forge_capabilities_follow_the_provider() {
+        let caps = provider_capabilities("github.com").unwrap();
+        assert!(caps.draft && !caps.merge_after);
+        assert_eq!(
+            provider_capabilities("gitlab.com").unwrap_err().code,
+            ErrorCode::UnsupportedProvider
+        );
+    }
+
     #[test]
     fn expands_home() {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
@@ -900,6 +1203,26 @@ mod tests {
         assert_eq!(user_path("~"), home);
         assert_eq!(user_path("/tmp/~x"), PathBuf::from("/tmp/~x"));
         assert_eq!(user_path("~outro/x"), PathBuf::from("~outro/x"));
+    }
+
+    #[test]
+    fn paths_missing_lists_only_what_is_not_a_folder() {
+        let base = std::env::temp_dir().join(format!("arauto-favs-{}", std::process::id()));
+        let existe = base.join("existe");
+        std::fs::create_dir_all(&existe).unwrap();
+        let sumiu = base.join("sumiu");
+        let paths = vec![
+            existe.to_string_lossy().into_owned(),
+            sumiu.to_string_lossy().into_owned(),
+        ];
+        let missing = tauri::async_runtime::block_on(paths_missing(paths)).unwrap();
+        assert_eq!(missing, vec![sumiu.to_string_lossy().into_owned()]);
+        assert!(
+            tauri::async_runtime::block_on(paths_missing(vec![]))
+                .unwrap()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]
@@ -978,7 +1301,7 @@ async fn forge_account(host: String) -> Result<Option<ForgeAccount>> {
 /// Valida o token no GitHub e, se ele vale, guarda no cofre do sistema.
 #[tauri::command]
 async fn forge_login(host: String, token: String) -> Result<ForgeAccount> {
-    let account = GitHub::new(&host, &token)?.user().await?;
+    let account = forge_for_host(&host, &token)?.user().await?;
     let stored = crate::secrets::StoredAccount {
         login: account.login.clone(),
         token: token.trim().to_owned(),
@@ -1027,7 +1350,7 @@ async fn forge_device_wait() -> Result<ForgeAccount> {
         }
         if let Poll::Token(token) = flow.poll(&http).await? {
             *DEVICE_LOGIN.lock().map_err(internal)? = None;
-            let account = GitHub::new("github.com", &token)?.user().await?;
+            let account = forge_for_host("github.com", &token)?.user().await?;
             let stored = crate::secrets::StoredAccount {
                 login: account.login.clone(),
                 token,
@@ -1056,7 +1379,7 @@ async fn forge_my_work(host: String) -> Result<MyWork> {
             AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
                 .with_action("Conecte a conta do GitHub")
         })?;
-    GitHub::new(&host, &stored.token)?.my_work().await
+    forge_for_host(&host, &stored.token)?.my_work().await
 }
 
 /// Repositórios da conta conectada ao host, para clonar.
@@ -1069,11 +1392,11 @@ async fn forge_repos(host: String) -> Result<Vec<AccountRepo>> {
             AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
                 .with_action("Conecte a conta do GitHub")
         })?;
-    GitHub::new(&host, &stored.token)?.repos().await
+    forge_for_host(&host, &stored.token)?.repos().await
 }
 
-/// Cliente do GitHub para o repositório aberto, com a conta do host dele.
-async fn repo_github(state: &AppState, repo: u32) -> Result<(GitHub, ForgeRepo, String)> {
+/// Cliente do provedor do repositório aberto, com a conta do host dele.
+async fn repo_client(state: &AppState, repo: u32) -> Result<(Box<dyn Forge>, ForgeRepo, String)> {
     let forge = detect_forge(state, repo).await?.ok_or_else(|| {
         AppError::new(
             ErrorCode::Forge,
@@ -1087,11 +1410,32 @@ async fn repo_github(state: &AppState, repo: u32) -> Result<(GitHub, ForgeRepo, 
             AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
                 .with_action("Conecte a conta do GitHub")
         })?;
-    Ok((
-        GitHub::new(&forge.host, &stored.token)?,
-        forge,
-        stored.login,
-    ))
+    let remote = RemoteRef {
+        host: forge.host.clone(),
+        owner: forge.owner.clone(),
+        name: forge.name.clone(),
+    };
+    Ok((forge_for(&remote, &stored.token)?, forge, stored.login))
+}
+
+/// Capacidades do provedor de um host, sem consultar a rede.
+fn provider_capabilities(host: &str) -> Result<Capabilities> {
+    Provider::from_host(host)
+        .map(Provider::capabilities)
+        .ok_or_else(|| unsupported_provider(host))
+}
+
+/// O que o provedor do repositório aberto sabe fazer, para a interface
+/// esconder o que não existe. Não precisa de conta conectada.
+#[tauri::command]
+async fn forge_capabilities(state: State<'_, AppState>, repo: u32) -> Result<Capabilities> {
+    let forge = detect_forge(&state, repo).await?.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Forge,
+            "Este repositório não tem remoto no GitHub",
+        )
+    })?;
+    provider_capabilities(&forge.host)
 }
 
 /// Issues do repositório aberto; `mine` filtra as atribuídas à conta.
@@ -1102,7 +1446,7 @@ async fn forge_issues(
     issue_state: IssueState,
     mine: bool,
 ) -> Result<Vec<Issue>> {
-    let (gh, f, login) = repo_github(&state, repo).await?;
+    let (gh, f, login) = repo_client(&state, repo).await?;
     gh.issues(
         &f.owner,
         &f.name,
@@ -1114,14 +1458,14 @@ async fn forge_issues(
 
 #[tauri::command]
 async fn forge_issue_options(state: State<'_, AppState>, repo: u32) -> Result<IssueOptions> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.issue_options(&f.owner, &f.name).await
 }
 
 /// Atribui a issue à conta conectada.
 #[tauri::command]
 async fn forge_issue_assign(state: State<'_, AppState>, repo: u32, number: u32) -> Result<Issue> {
-    let (gh, f, login) = repo_github(&state, repo).await?;
+    let (gh, f, login) = repo_client(&state, repo).await?;
     gh.assign_issue(&f.owner, &f.name, number, &login).await
 }
 
@@ -1131,7 +1475,7 @@ async fn forge_issue_create(
     repo: u32,
     issue: NewIssue,
 ) -> Result<Issue> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.create_issue(&f.owner, &f.name, &issue).await
 }
 
@@ -1141,7 +1485,7 @@ async fn forge_pulls(
     repo: u32,
     pr_state: IssueState,
 ) -> Result<Vec<PullRequest>> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.pulls(&f.owner, &f.name, pr_state).await
 }
 
@@ -1191,7 +1535,7 @@ fn pr_file_diff(f: arauto_forge::PrFile) -> Option<FileDiff> {
 
 #[tauri::command]
 async fn forge_pull(state: State<'_, AppState>, repo: u32, number: u32) -> Result<PullView> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     let d = gh.pull(&f.owner, &f.name, number).await?;
     Ok(PullView {
         pr: d.pr,
@@ -1260,13 +1604,21 @@ fn pr_template(root: &Path) -> Option<String> {
 #[tauri::command]
 async fn forge_pull_options(state: State<'_, AppState>, repo: u32) -> Result<PullOptions> {
     let root = state.session(repo)?.path().to_owned();
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (forge, f, _) = repo_client(&state, repo).await?;
+    pull_options_from(forge.as_ref(), &f, pr_template(&root)).await
+}
+
+/// Monta o formulário de PR só com o que a trait `Forge` oferece.
+async fn pull_options_from(
+    forge: &dyn Forge,
+    f: &ForgeRepo,
+    template: Option<String>,
+) -> Result<PullOptions> {
     let (options, people) = tokio::join!(
-        gh.issue_options(&f.owner, &f.name),
-        gh.collaborators(&f.owner, &f.name)
+        forge.issue_options(&f.owner, &f.name),
+        forge.collaborators(&f.owner, &f.name)
     );
     let options = options?;
-    let template = pr_template(&root);
     Ok(PullOptions {
         labels: options.labels,
         milestones: options.milestones,
@@ -1275,7 +1627,7 @@ async fn forge_pull_options(state: State<'_, AppState>, repo: u32) -> Result<Pul
             .map(|p| p.into_iter().map(|c| c.login).collect())
             .unwrap_or_default(),
         template,
-        remote: f.remote,
+        remote: f.remote.clone(),
     })
 }
 
@@ -1286,7 +1638,7 @@ async fn forge_pull_compare(
     base: String,
     head: String,
 ) -> Result<Comparison> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.compare(&f.owner, &f.name, &base, &head).await
 }
 
@@ -1296,7 +1648,7 @@ async fn forge_pull_create(
     repo: u32,
     pull: NewPull,
 ) -> Result<CreatedPull> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.create_pull(&f.owner, &f.name, &pull).await
 }
 
@@ -1307,7 +1659,7 @@ async fn forge_pull_comment(
     number: u32,
     body: String,
 ) -> Result<()> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.comment(&f.owner, &f.name, number, &body).await
 }
 
@@ -1319,7 +1671,7 @@ async fn forge_pull_review(
     event: ReviewEvent,
     body: String,
 ) -> Result<()> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.review(&f.owner, &f.name, number, event, &body).await
 }
 
@@ -1331,7 +1683,7 @@ async fn forge_pull_merge(
     method: MergeMethod,
     delete_branch: Option<String>,
 ) -> Result<()> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.merge(&f.owner, &f.name, number, method, delete_branch.as_deref())
         .await
 }
@@ -1339,7 +1691,7 @@ async fn forge_pull_merge(
 /// Execuções do GitHub Actions do repositório aberto.
 #[tauri::command]
 async fn forge_runs(state: State<'_, AppState>, repo: u32) -> Result<Vec<PipelineRun>> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.runs(&f.owner, &f.name).await
 }
 
@@ -1349,35 +1701,52 @@ async fn forge_run_jobs(
     repo: u32,
     run: u64,
 ) -> Result<Vec<PipelineJob>> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.run_jobs(&f.owner, &f.name, run).await
 }
 
 #[tauri::command]
 async fn forge_job_log(state: State<'_, AppState>, repo: u32, job: u64) -> Result<JobLog> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.job_log(&f.owner, &f.name, job).await
 }
 
 #[tauri::command]
 async fn forge_run_cancel(state: State<'_, AppState>, repo: u32, run: u64) -> Result<()> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.cancel_run(&f.owner, &f.name, run).await
 }
 
 #[tauri::command]
 async fn forge_run_rerun_failed(state: State<'_, AppState>, repo: u32, run: u64) -> Result<()> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.rerun_failed(&f.owner, &f.name, run).await
 }
 
 #[tauri::command]
 async fn forge_job_rerun(state: State<'_, AppState>, repo: u32, job: u64) -> Result<()> {
-    let (gh, f, _) = repo_github(&state, repo).await?;
+    let (gh, f, _) = repo_client(&state, repo).await?;
     gh.rerun_job(&f.owner, &f.name, job).await
 }
 
 #[tauri::command]
 async fn forge_logout(host: String) -> Result<()> {
     vault(move || crate::secrets::delete(&host)).await
+}
+
+// --- Favoritos ---
+
+/// Dos caminhos dados, os que não são mais pasta (favorito apagado ou movido).
+/// Roda fora da thread principal: `is_dir` numa montagem de rede fora do ar
+/// pode demorar.
+#[tauri::command]
+async fn paths_missing(paths: Vec<String>) -> Result<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|p| !user_path(p).is_dir())
+            .collect()
+    })
+    .await
+    .map_err(internal)
 }

@@ -123,10 +123,21 @@ h2 {
   font-weight: 400;
 }
 
+.conflict-warn {
+  flex: none;
+  color: var(--warning);
+  font-size: 12px;
+}
+
 .track.gone {
   color: var(--warning);
 }
 
+.item.hidden-branch .name {
+  opacity: 0.55;
+}
+
+.eye,
 .more {
   flex: none;
   width: 24px;
@@ -138,6 +149,9 @@ h2 {
   visibility: hidden;
 }
 
+.item:hover .eye,
+.eye.off,
+.eye:focus-visible,
 .item:hover .more,
 .account:hover .more,
 .more:focus-visible {
@@ -251,4 +265,14 @@ details .item {
   padding: 0 10px;
   color: var(--text-faint);
   font-size: 12px;
+}
+
+.wt-tag {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

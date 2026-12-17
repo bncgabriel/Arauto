@@ -784,6 +784,199 @@ async fn commit_uses_profile_identity_without_touching_config() {
     );
 }
 
+// --- merge_preview ---
+
+/// Fixtures de `fixtures/gen.sh` (SHA-1 e SHA-256), geradas uma vez por execução.
+fn fixture(format: &str, name: &str) -> PathBuf {
+    static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let base = GENERATED.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let base = std::env::temp_dir().join(format!("arauto-ops-fixtures-{}", std::process::id()));
+        for format in ["sha1", "sha256"] {
+            let status = std::process::Command::new("bash")
+                .arg(root.join("fixtures/gen.sh"))
+                .arg(base.join(format))
+                .env("ARAUTO_OBJECT_FORMAT", format)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("bash para gerar fixtures");
+            assert!(status.success(), "fixtures/gen.sh ({format}) falhou");
+        }
+        base
+    });
+    base.join(format).join(name)
+}
+
+/// Tudo que o preview não pode mexer: HEAD, estado do status, bytes do índice.
+async fn repo_snapshot(git: &GitCli, p: &Path) -> (String, String, Vec<u8>) {
+    let gd = git_dir(git, p).await.unwrap();
+    (
+        git.read(p, &["rev-parse", "HEAD"])
+            .await
+            .unwrap()
+            .stdout_str(),
+        git.read(
+            p,
+            &[
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+            ],
+        )
+        .await
+        .unwrap()
+        .stdout_str(),
+        std::fs::read(gd.join("index")).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn merge_preview_lists_conflicting_file_without_touching_the_repo() {
+    let git = GitCli::discover().await.unwrap();
+    for format in ["sha1", "sha256"] {
+        let p = fixture(format, "conflict");
+        let before = repo_snapshot(&git, &p).await;
+        let file = std::fs::read(p.join("shared.txt")).unwrap();
+
+        let preview = merge_preview(&git, &p, "main", "theirs").await.unwrap();
+        assert_eq!(
+            preview,
+            MergePreview {
+                clean: false,
+                conflicts: vec!["shared.txt".into()],
+                unknown: false
+            },
+            "{format}"
+        );
+        assert_eq!(repo_snapshot(&git, &p).await, before, "{format}");
+        assert_eq!(std::fs::read(p.join("shared.txt")).unwrap(), file);
+        assert!(git_dir(&git, &p).await.unwrap().join("MERGE_HEAD").exists());
+    }
+}
+
+#[tokio::test]
+async fn merge_preview_clean_merge() {
+    let git = GitCli::discover().await.unwrap();
+    for format in ["sha1", "sha256"] {
+        let p = fixture(format, "octopus");
+        let before = repo_snapshot(&git, &p).await;
+        let preview = merge_preview(&git, &p, "x", "y").await.unwrap();
+        assert_eq!(
+            preview,
+            MergePreview {
+                clean: true,
+                conflicts: vec![],
+                unknown: false
+            },
+            "{format}"
+        );
+        assert_eq!(repo_snapshot(&git, &p).await, before, "{format}");
+    }
+}
+
+#[tokio::test]
+async fn merge_preview_ignores_dirty_worktree() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "f.txt", "base\n", "base").await;
+    create_branch(&git, &p, "outra", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "f.txt", "deles\n", "deles").await;
+    checkout(&git, &p, "main").await.unwrap();
+    commit_file(&git, &p, "f.txt", "nosso\n", "nosso").await;
+    std::fs::write(p.join("f.txt"), "rascunho\n").unwrap();
+    std::fs::write(p.join("novo.txt"), "novo\n").unwrap();
+    let before = repo_snapshot(&git, &p).await;
+
+    let preview = merge_preview(&git, &p, "main", "outra").await.unwrap();
+    assert!(!preview.clean);
+    assert_eq!(preview.conflicts, ["f.txt"]);
+    assert_eq!(repo_snapshot(&git, &p).await, before);
+    assert_eq!(
+        std::fs::read_to_string(p.join("f.txt")).unwrap(),
+        "rascunho\n"
+    );
+}
+
+#[tokio::test]
+async fn merge_preview_same_revision_is_clean() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "f.txt", "base\n", "base").await;
+    let preview = merge_preview(&git, &p, "main", "main").await.unwrap();
+    assert!(preview.clean && preview.conflicts.is_empty() && !preview.unknown);
+}
+
+#[tokio::test]
+async fn merge_preview_rejects_unknown_and_option_like_refs() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "f.txt", "base\n", "base").await;
+    // Ref que não existe não pode virar "conflito" (o git sai com 1 nos dois casos).
+    assert!(merge_preview(&git, &p, "main", "nao-existe").await.is_err());
+    assert!(merge_preview(&git, &p, "nao-existe", "main").await.is_err());
+    assert!(merge_preview(&git, &p, "main", "--help").await.is_err());
+    assert!(merge_preview(&git, &p, "", "main").await.is_err());
+}
+
+#[tokio::test]
+async fn merge_preview_lists_each_file_once() {
+    let (_d, git, p) = setup().await;
+    commit_file(&git, &p, "a b.txt", "base\n", "base a").await;
+    commit_file(&git, &p, "ção.txt", "base\n", "base c").await;
+    create_branch(&git, &p, "outra", "HEAD", true)
+        .await
+        .unwrap();
+    commit_file(&git, &p, "a b.txt", "deles\n", "deles a").await;
+    commit_file(&git, &p, "ção.txt", "deles\n", "deles c").await;
+    checkout(&git, &p, "main").await.unwrap();
+    commit_file(&git, &p, "a b.txt", "nosso\n", "nosso a").await;
+    commit_file(&git, &p, "ção.txt", "nosso\n", "nosso c").await;
+
+    let preview = merge_preview(&git, &p, "main", "outra").await.unwrap();
+    assert!(!preview.clean);
+    let mut files = preview.conflicts.clone();
+    files.sort();
+    assert_eq!(files, ["a b.txt", "ção.txt"]);
+}
+
+/// `git` que se apresenta como 2.37 e repassa o resto ao de verdade; o
+/// `merge-tree` falso derruba o teste se for chamado.
+#[cfg(unix)]
+#[tokio::test]
+async fn merge_preview_is_unknown_before_git_2_38() {
+    use std::os::unix::fs::PermissionsExt;
+    let (d, real, p) = setup().await;
+    commit_file(&real, &p, "f.txt", "base\n", "base").await;
+    let fake = d.path().join("git-2.37");
+    let real_path = real.program_path();
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'git version 2.37.0'; exit 0; fi\n\
+             for a in \"$@\"; do [ \"$a\" = merge-tree ] && exit 99; done\n\
+             exec '{}' \"$@\"\n",
+            real_path.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let old = GitCli::with_program(&fake).await.unwrap();
+    assert_eq!(old.version().minor, 37);
+    create_branch(&real, &p, "outra", "HEAD", false)
+        .await
+        .unwrap();
+
+    let preview = merge_preview(&old, &p, "main", "outra").await.unwrap();
+    assert_eq!(
+        preview,
+        MergePreview {
+            clean: false,
+            conflicts: vec![],
+            unknown: true
+        }
+    );
+}
+
 /// Hook (ou filtro) de teste: um script que cria o marcador.
 #[cfg(unix)]
 fn marker_script(dir: &Path, name: &str, marker: &Path, body: &str) -> PathBuf {
