@@ -7,17 +7,40 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 import { labelColor } from '../../core/forge/issues.store';
 import { PullsStore, checksSummary, latestReviews } from '../../core/forge/pulls.store';
 import type { Check } from '../../core/ipc/bindings/Check';
+import type { DiffSide } from '../../core/ipc/bindings/DiffSide';
+import type { FileDiff } from '../../core/ipc/bindings/FileDiff';
 import type { MergeMethod } from '../../core/ipc/bindings/MergeMethod';
+import type { ReviewEvent } from '../../core/ipc/bindings/ReviewEvent';
 import type { PullRequest } from '../../core/ipc/bindings/PullRequest';
+import type { ReviewThread } from '../../core/ipc/bindings/ReviewThread';
 import { RepoStore } from '../../core/repo/repo.store';
 import { relativeDay } from '../../core/ui/format';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
-import { DiffView } from '../diff/diff-view';
+import { DiffView, type LineSlot } from '../diff/diff-view';
+import {
+  annexFor,
+  anchorOf,
+  lineKey,
+  orphanThreads,
+  suggestionBlock,
+  type FileAnnex,
+} from './review-anchor';
+
+/** Linha onde a caixa de comentário está aberta. */
+interface Composer {
+  path: string;
+  line: number;
+  side: DiffSide;
+  slot: string;
+  /** Texto da linha, para o bloco de sugestão. */
+  text: string;
+}
 import { autoMergeView } from './auto-merge';
 
 const REVIEW_LABEL: Record<string, string> = {
@@ -39,7 +62,7 @@ const MERGE_LABEL: Record<MergeMethod, string> = {
   templateUrl: './pulls-page.html',
   styleUrl: './pulls-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ProviderBadge, DiffView],
+  imports: [ProviderBadge, DiffView, NgTemplateOutlet],
 })
 export class PullsPage {
   protected readonly store = inject(RepoStore);
@@ -59,6 +82,29 @@ export class PullsPage {
     source: () => this.pulls.current()?.number,
     computation: () => new Set<string>(),
   });
+
+  protected readonly composer = signal<Composer | undefined>(undefined);
+  protected readonly composerText = signal('');
+  /** Conversa em que a caixa de resposta está aberta. */
+  protected readonly replyingTo = signal<string | undefined>(undefined);
+  protected readonly replyText = signal('');
+
+  protected readonly threadList = computed(() => this.pulls.threads.value() ?? []);
+  protected readonly draftList = computed(() => {
+    const n = this.pulls.current()?.number;
+    return n === undefined ? [] : this.pulls.draftsOf(n);
+  });
+  /** Conversas e rascunhos agrupados por arquivo e linha. */
+  protected readonly annexes = computed(() => {
+    const files = this.pulls.detail.value()?.files ?? [];
+    const threads = this.threadList();
+    const drafts = this.draftList();
+    return new Map<string, FileAnnex>(files.map((f) => [f.path, annexFor(f, threads, drafts)]));
+  });
+  protected readonly strayThreads = computed(() =>
+    orphanThreads(this.pulls.detail.value()?.files ?? [], this.threadList()),
+  );
+  protected readonly lineKey = lineKey;
 
   protected readonly reviews = computed(() =>
     latestReviews(this.pulls.detail.value()?.reviews ?? []),
@@ -167,23 +213,122 @@ export class PullsPage {
     if (url?.startsWith('https://')) void openUrl(url);
   }
 
+  /** Envia a revisão com os rascunhos; false se não há rascunho (vale o caminho antigo). */
+  private async submitWithDrafts(event: ReviewEvent, body: string): Promise<boolean | undefined> {
+    const d = this.pulls.detail.value();
+    const pr = this.pulls.current();
+    if (!d || !pr || !this.draftList().length) return undefined;
+    return this.pulls.submitReview(pr.number, d.head_sha, event, body);
+  }
+
   protected async sendComment(): Promise<void> {
     const pr = this.pulls.current();
     const body = this.comment().trim();
-    if (!pr || !body) return;
+    if (!pr) return;
+    const sent = await this.submitWithDrafts('comment', body);
+    if (sent !== undefined) {
+      if (sent) this.comment.set('');
+      return;
+    }
+    if (!body) return;
     if (await this.pulls.comment(pr.number, body)) this.comment.set('');
   }
 
   protected async requestChanges(): Promise<void> {
     const pr = this.pulls.current();
     const body = this.comment().trim();
-    if (!pr || !body) return;
+    if (!pr || (!body && !this.draftList().length)) return;
+    const sent = await this.submitWithDrafts('request_changes', body);
+    if (sent !== undefined) {
+      if (sent) this.comment.set('');
+      return;
+    }
     if (await this.pulls.review(pr.number, 'request_changes', body)) this.comment.set('');
   }
 
-  protected approve(): void {
+  protected async approve(): Promise<void> {
     const pr = this.pulls.current();
-    if (pr) void this.pulls.review(pr.number, 'approve', this.comment().trim());
+    if (!pr) return;
+    const body = this.comment().trim();
+    const sent = await this.submitWithDrafts('approve', body);
+    if (sent !== undefined) {
+      if (sent) this.comment.set('');
+      return;
+    }
+    void this.pulls.review(pr.number, 'approve', body);
+  }
+
+  /** Abre a caixa de comentário na linha clicada (com o rascunho dela, se já houver). */
+  protected openComposer(file: FileDiff, slot: LineSlot): void {
+    const line = file.hunks[slot.hunk]?.lines[slot.line];
+    const a = line && anchorOf(file.path, line);
+    if (!line || !a) return;
+    const n = this.pulls.current()?.number;
+    const existing =
+      n === undefined
+        ? undefined
+        : this.pulls
+            .draftsOf(n)
+            .find((d) => d.path === a.path && d.line === a.line && d.side === a.side);
+    this.composer.set({ ...a, slot: lineKey(slot), text: line.text });
+    this.composerText.set(existing?.body ?? '');
+  }
+
+  protected composerAt(path: string, slot: LineSlot): boolean {
+    const c = this.composer();
+    return !!c && c.path === path && c.slot === lineKey(slot);
+  }
+
+  protected suggest(): void {
+    const c = this.composer();
+    if (!c) return;
+    const current = this.composerText().trimEnd();
+    const block = suggestionBlock(c.text);
+    this.composerText.set(current ? `${current}\n\n${block}` : block);
+  }
+
+  protected saveDraft(): void {
+    const c = this.composer();
+    const n = this.pulls.current()?.number;
+    const body = this.composerText().trim();
+    if (!c || n === undefined || !body) return;
+    this.pulls.addDraft(n, { path: c.path, line: c.line, side: c.side, body });
+    this.closeComposer();
+  }
+
+  protected closeComposer(): void {
+    this.composer.set(undefined);
+    this.composerText.set('');
+  }
+
+  protected discardDraft(d: { path: string; line: number; side: DiffSide }): void {
+    const n = this.pulls.current()?.number;
+    if (n !== undefined) this.pulls.removeDraft(n, d);
+  }
+
+  protected openReply(t: ReviewThread): void {
+    this.replyingTo.set(t.id);
+    this.replyText.set('');
+  }
+
+  protected async sendReply(t: ReviewThread): Promise<void> {
+    const pr = this.pulls.current();
+    const root = t.comments[0];
+    const body = this.replyText().trim();
+    if (!pr || !root || !body) return;
+    if (await this.pulls.reply(pr.number, root.id, body)) {
+      this.replyingTo.set(undefined);
+      this.replyText.set('');
+    }
+  }
+
+  protected toggleResolved(t: ReviewThread): void {
+    void this.pulls.resolve(t.id, !t.resolved);
+  }
+
+  /** Linha a mostrar na conversa: a atual, ou a de quando foi escrita. */
+  protected threadLine(t: ReviewThread): number | undefined {
+    return t.line ?? t.original_line;
   }
 
   protected toggleAutoMerge(): void {

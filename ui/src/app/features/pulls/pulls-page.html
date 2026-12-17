@@ -192,7 +192,7 @@
                 @if (!isMine() && d.pr.state === 'open') {
                   <button
                     type="button"
-                    [disabled]="!comment().trim() || store.busy()"
+                    [disabled]="(!comment().trim() && !draftList().length) || store.busy()"
                     (click)="requestChanges()"
                   >
                     Pedir alterações
@@ -201,10 +201,14 @@
                 <button
                   type="button"
                   class="primary"
-                  [disabled]="!comment().trim() || store.busy()"
+                  [disabled]="(!comment().trim() && !draftList().length) || store.busy()"
                   (click)="sendComment()"
                 >
-                  Comentar
+                  {{
+                    draftList().length
+                      ? 'Enviar revisão (' + draftList().length + ' na linha)'
+                      : 'Comentar'
+                  }}
                 </button>
               </div>
             </div>
@@ -219,7 +223,84 @@
             }
           }
           @case ('changes') {
+            <ng-template #threadView let-t>
+              <article class="thread" [class.resolved]="t.resolved" [class.outdated]="t.outdated">
+                <header class="thread-head">
+                  <span class="mono small"
+                    >{{ t.path }}{{ threadLine(t) ? ':' + threadLine(t) : '' }}</span
+                  >
+                  @if (t.outdated) {
+                    <span class="tag warning">Desatualizado</span>
+                  }
+                  @if (t.resolved) {
+                    <span class="tag"
+                      >Resolvida{{ t.resolved_by ? ' por ' + t.resolved_by : '' }}</span
+                    >
+                  }
+                  <span class="grow"></span>
+                  @if (t.can_resolve) {
+                    <button
+                      type="button"
+                      class="small ghost"
+                      [disabled]="store.busy()"
+                      (click)="toggleResolved(t)"
+                    >
+                      {{ t.resolved ? 'Reabrir' : 'Resolver' }}
+                    </button>
+                  }
+                </header>
+                @if (t.outdated && t.comments[0]?.diff_hunk) {
+                  <pre class="thread-code">{{ t.comments[0].diff_hunk }}</pre>
+                }
+                <details [open]="!t.resolved">
+                  <summary class="muted small">
+                    {{ t.comments.length }}
+                    {{ t.comments.length === 1 ? 'comentário' : 'comentários' }}
+                  </summary>
+                  @for (c of t.comments; track c.id) {
+                    <div class="thread-comment">
+                      <span class="post-head"
+                        ><strong>{{ c.author || 'conta removida' }}</strong>
+                        <span class="muted">{{ when(c.created_at) }}</span></span
+                      >
+                      <p class="post-body">{{ c.body }}</p>
+                    </div>
+                  }
+                  @if (replyingTo() === t.id) {
+                    <textarea
+                      aria-label="Resposta"
+                      placeholder="Responder"
+                      [value]="replyText()"
+                      (input)="replyText.set($any($event.target).value)"
+                    ></textarea>
+                    <div class="reply-actions">
+                      <button type="button" class="small ghost" (click)="replyingTo.set(undefined)">
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        class="small primary"
+                        [disabled]="!replyText().trim() || store.busy()"
+                        (click)="sendReply(t)"
+                      >
+                        Responder
+                      </button>
+                    </div>
+                  } @else {
+                    <button type="button" class="small ghost" (click)="openReply(t)">
+                      Responder
+                    </button>
+                  }
+                </details>
+              </article>
+            </ng-template>
+            @if (pulls.threads.error()) {
+              <p class="note danger-text">
+                Não foi possível carregar os comentários na linha deste PR.
+              </p>
+            }
             @for (f of d.files; track f.path) {
+              @let annex = annexes().get(f.path);
               <div class="file">
                 <div class="file-head">
                   <span class="mono grow">{{ f.path }}</span>
@@ -235,8 +316,94 @@
                   @if (f.binary || !f.hunks.length) {
                     <p class="note">Arquivo binário ou grande demais para mostrar aqui.</p>
                   } @else {
-                    <app-diff-view [diff]="f" />
+                    <ng-template #lineAnnex let-slot>
+                      @let here = annex?.byLine?.get(lineKey(slot));
+                      @if (here || composerAt(f.path, slot)) {
+                        <tr class="annex">
+                          <td colspan="4">
+                            <div class="annex-body">
+                              @for (t of here?.threads ?? []; track t.id) {
+                                <ng-container
+                                  *ngTemplateOutlet="threadView; context: { $implicit: t }"
+                                />
+                              }
+                              @for (dr of here?.drafts ?? []; track $index) {
+                                <article class="thread draft">
+                                  <header class="thread-head">
+                                    <span class="tag">Rascunho</span>
+                                    <span class="grow"></span>
+                                    <button
+                                      type="button"
+                                      class="small ghost"
+                                      (click)="discardDraft(dr)"
+                                    >
+                                      Descartar
+                                    </button>
+                                  </header>
+                                  <p class="post-body">{{ dr.body }}</p>
+                                </article>
+                              }
+                              @if (composerAt(f.path, slot)) {
+                                <div class="composer">
+                                  <textarea
+                                    aria-label="Comentário na linha"
+                                    placeholder="Comente esta linha (Markdown)"
+                                    [value]="composerText()"
+                                    (input)="composerText.set($any($event.target).value)"
+                                  ></textarea>
+                                  <div class="reply-actions">
+                                    @if (composer()?.side === 'right') {
+                                      <button type="button" class="small ghost" (click)="suggest()">
+                                        Sugerir alteração
+                                      </button>
+                                    }
+                                    <span class="grow"></span>
+                                    <button
+                                      type="button"
+                                      class="small ghost"
+                                      (click)="closeComposer()"
+                                    >
+                                      Cancelar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="small primary"
+                                      [disabled]="!composerText().trim()"
+                                      (click)="saveDraft()"
+                                    >
+                                      Adicionar à revisão
+                                    </button>
+                                  </div>
+                                </div>
+                              }
+                            </div>
+                          </td>
+                        </tr>
+                      }
+                    </ng-template>
+                    <app-diff-view
+                      [diff]="f"
+                      [anchors]="d.pr.state === 'open'"
+                      [annex]="lineAnnex"
+                      (anchor)="openComposer(f, $event)"
+                    />
                   }
+                }
+                @if (annex?.orphans?.length) {
+                  <div class="orphans">
+                    <p class="note">Comentários que não aparecem no diff atual</p>
+                    @for (t of annex?.orphans ?? []; track t.id) {
+                      <ng-container *ngTemplateOutlet="threadView; context: { $implicit: t }" />
+                    }
+                  </div>
+                }
+              </div>
+            }
+            @if (strayThreads().length) {
+              <div class="orphans">
+                <p class="note">Outros comentários</p>
+                @for (t of strayThreads(); track t.id) {
+                  <ng-container *ngTemplateOutlet="threadView; context: { $implicit: t }" />
                 }
               </div>
             }

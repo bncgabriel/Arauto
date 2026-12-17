@@ -7,8 +7,8 @@ use crate::github::GitHub;
 use crate::remote::RemoteRef;
 use crate::types::{
     AccountRepo, Capabilities, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue,
-    IssueOptions, IssueState, JobLog, MergeMethod, MyWork, NewIssue, NewPull, PipelineJob,
-    PipelineRun, PrDetails, Provider, PullRequest, ReviewEvent,
+    IssueOptions, IssueState, JobLog, MergeMethod, MyWork, NewIssue, NewPull, NewReview,
+    PipelineJob, PipelineRun, PrDetails, Provider, PullRequest, ReviewEvent, ReviewThread,
 };
 
 /// Um provedor (GitHub, GitLab...) visto pela interface. Os comandos só falam
@@ -88,6 +88,44 @@ pub trait Forge: Send + Sync {
         delete_branch: Option<&str>,
     ) -> Result<(), AppError>;
 
+    /// Conversas de revisão do PR, ancoradas nas linhas do diff.
+    async fn review_threads(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _number: u32,
+    ) -> Result<Vec<ReviewThread>, AppError> {
+        Err(inline_review_unsupported())
+    }
+
+    /// Envia uma revisão com os comentários na linha num pedido só.
+    async fn review_submit(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _number: u32,
+        _review: &NewReview,
+    ) -> Result<(), AppError> {
+        Err(inline_review_unsupported())
+    }
+
+    /// Responde a uma conversa de revisão (`comment_id` é o da raiz).
+    async fn review_reply(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _number: u32,
+        _comment_id: u64,
+        _body: &str,
+    ) -> Result<(), AppError> {
+        Err(inline_review_unsupported())
+    }
+
+    /// Resolve (`true`) ou reabre (`false`) uma conversa de revisão.
+    async fn review_resolve(&self, _thread_id: &str, _resolved: bool) -> Result<(), AppError> {
+        Err(inline_review_unsupported())
+    }
+
     /// Liga (`Some`) ou desliga (`None`) o merge automático de um PR. Provedor
     /// sem o recurso devolve erro (ver `Capabilities::auto_merge`).
     async fn set_auto_merge(
@@ -115,6 +153,13 @@ pub trait Forge: Send + Sync {
     async fn cancel_run(&self, owner: &str, repo: &str, run: u64) -> Result<(), AppError>;
     async fn rerun_failed(&self, owner: &str, repo: &str, run: u64) -> Result<(), AppError>;
     async fn rerun_job(&self, owner: &str, repo: &str, job: u64) -> Result<(), AppError>;
+}
+
+fn inline_review_unsupported() -> AppError {
+    AppError::new(
+        ErrorCode::Forge,
+        "Este provedor ainda não suporta comentários na linha",
+    )
 }
 
 /// Cliente do provedor do remoto, autenticado com o token.
@@ -287,6 +332,36 @@ impl Forge for GitHub {
     ) -> Result<(), AppError> {
         GitHub::set_auto_merge(self, owner, repo, number, method).await
     }
+    async fn review_threads(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+    ) -> Result<Vec<ReviewThread>, AppError> {
+        GitHub::review_threads(self, owner, repo, number).await
+    }
+    async fn review_submit(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        review: &NewReview,
+    ) -> Result<(), AppError> {
+        GitHub::review_submit(self, owner, repo, number, review).await
+    }
+    async fn review_reply(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<(), AppError> {
+        GitHub::review_reply(self, owner, repo, number, comment_id, body).await
+    }
+    async fn review_resolve(&self, thread_id: &str, resolved: bool) -> Result<(), AppError> {
+        GitHub::review_resolve(self, thread_id, resolved).await
+    }
     async fn runs(&self, owner: &str, repo: &str) -> Result<Vec<PipelineRun>, AppError> {
         GitHub::runs(self, owner, repo).await
     }
@@ -392,6 +467,154 @@ mod tests {
             ErrorCode::Auth
         );
         assert_eq!(code(forge_for_host("github.com", "a b")), ErrorCode::Auth);
+    }
+
+    /// Provedor que não implementa a revisão na linha recusa com erro claro
+    /// (o corpo padrão da trait), sem pânico.
+    #[tokio::test]
+    async fn inline_review_defaults_to_unsupported() {
+        struct Bare;
+        #[async_trait]
+        impl Forge for Bare {
+            fn provider(&self) -> Provider {
+                Provider::GitLab
+            }
+            fn capabilities(&self) -> Capabilities {
+                Provider::GitLab.capabilities()
+            }
+            async fn user(&self) -> Result<ForgeAccount, AppError> {
+                unreachable!()
+            }
+            async fn repos(&self) -> Result<Vec<AccountRepo>, AppError> {
+                unreachable!()
+            }
+            async fn issues(
+                &self,
+                _: &str,
+                _: &str,
+                _: IssueState,
+                _: Option<&str>,
+            ) -> Result<Vec<Issue>, AppError> {
+                unreachable!()
+            }
+            async fn assign_issue(
+                &self,
+                _: &str,
+                _: &str,
+                _: u32,
+                _: &str,
+            ) -> Result<Issue, AppError> {
+                unreachable!()
+            }
+            async fn create_issue(
+                &self,
+                _: &str,
+                _: &str,
+                _: &NewIssue,
+            ) -> Result<Issue, AppError> {
+                unreachable!()
+            }
+            async fn issue_options(&self, _: &str, _: &str) -> Result<IssueOptions, AppError> {
+                unreachable!()
+            }
+            async fn my_work(&self) -> Result<MyWork, AppError> {
+                unreachable!()
+            }
+            async fn pulls(
+                &self,
+                _: &str,
+                _: &str,
+                _: IssueState,
+            ) -> Result<Vec<PullRequest>, AppError> {
+                unreachable!()
+            }
+            async fn pull(&self, _: &str, _: &str, _: u32) -> Result<PrDetails, AppError> {
+                unreachable!()
+            }
+            async fn create_pull(
+                &self,
+                _: &str,
+                _: &str,
+                _: &NewPull,
+            ) -> Result<CreatedPull, AppError> {
+                unreachable!()
+            }
+            async fn compare(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &str,
+            ) -> Result<Comparison, AppError> {
+                unreachable!()
+            }
+            async fn collaborators(&self, _: &str, _: &str) -> Result<Vec<Collaborator>, AppError> {
+                unreachable!()
+            }
+            async fn comment(&self, _: &str, _: &str, _: u32, _: &str) -> Result<(), AppError> {
+                unreachable!()
+            }
+            async fn review(
+                &self,
+                _: &str,
+                _: &str,
+                _: u32,
+                _: ReviewEvent,
+                _: &str,
+            ) -> Result<(), AppError> {
+                unreachable!()
+            }
+            async fn merge(
+                &self,
+                _: &str,
+                _: &str,
+                _: u32,
+                _: MergeMethod,
+                _: Option<&str>,
+            ) -> Result<(), AppError> {
+                unreachable!()
+            }
+            async fn runs(&self, _: &str, _: &str) -> Result<Vec<PipelineRun>, AppError> {
+                unreachable!()
+            }
+            async fn run_jobs(
+                &self,
+                _: &str,
+                _: &str,
+                _: u64,
+            ) -> Result<Vec<PipelineJob>, AppError> {
+                unreachable!()
+            }
+            async fn job_log(&self, _: &str, _: &str, _: u64) -> Result<JobLog, AppError> {
+                unreachable!()
+            }
+            async fn cancel_run(&self, _: &str, _: &str, _: u64) -> Result<(), AppError> {
+                unreachable!()
+            }
+            async fn rerun_failed(&self, _: &str, _: &str, _: u64) -> Result<(), AppError> {
+                unreachable!()
+            }
+            async fn rerun_job(&self, _: &str, _: &str, _: u64) -> Result<(), AppError> {
+                unreachable!()
+            }
+        }
+        let f = Bare;
+        let review = NewReview {
+            head_sha: "abc".into(),
+            event: ReviewEvent::Comment,
+            body: String::new(),
+            comments: vec![],
+        };
+        assert_eq!(code(f.review_threads("o", "r", 1).await), ErrorCode::Forge);
+        assert_eq!(
+            code(f.review_submit("o", "r", 1, &review).await),
+            ErrorCode::Forge
+        );
+        assert_eq!(
+            code(f.review_reply("o", "r", 1, 2, "x").await),
+            ErrorCode::Forge
+        );
+        assert_eq!(code(f.review_resolve("T", true).await), ErrorCode::Forge);
     }
 
     #[test]

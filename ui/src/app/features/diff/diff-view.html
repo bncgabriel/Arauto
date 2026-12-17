@@ -69,11 +69,40 @@
                   }
                 </td>
               }
-              <td class="no">{{ l.old_no ?? '' }}</td>
-              <td class="no">{{ l.new_no ?? '' }}</td>
+              @if (anchorable(l) && l.kind === 'del') {
+                <td class="no">
+                  <button
+                    type="button"
+                    class="anchor"
+                    [attr.aria-label]="'Comentar a linha removida ' + l.old_no"
+                    (click)="anchor.emit({ hunk: i, line: j })"
+                  >
+                    {{ l.old_no }}
+                  </button>
+                </td>
+                <td class="no"></td>
+              } @else if (anchorable(l)) {
+                <td class="no">{{ l.old_no ?? '' }}</td>
+                <td class="no">
+                  <button
+                    type="button"
+                    class="anchor"
+                    [attr.aria-label]="'Comentar a linha ' + l.new_no"
+                    (click)="anchor.emit({ hunk: i, line: j })"
+                  >
+                    {{ l.new_no }}
+                  </button>
+                </td>
+              } @else {
+                <td class="no">{{ l.old_no ?? '' }}</td>
+                <td class="no">{{ l.new_no ?? '' }}</td>
+              }
               <td class="sign">{{ sign(l.kind) }}</td>
               <td class="text">{{ l.text }}</td>
             </tr>
+            @if (annex(); as tpl) {
+              <ng-container *ngTemplateOutlet="tpl; context: { $implicit: { hunk: i, line: j } }" />
+            }
           }
         </tbody>
       </table>

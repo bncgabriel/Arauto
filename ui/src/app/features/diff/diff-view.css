@@ -129,3 +129,20 @@ td.no_newline {
 .pick input {
   margin: 0;
 }
+
+.anchor {
+  min-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.anchor:hover,
+.anchor:focus-visible {
+  color: var(--accent, var(--text));
+  text-decoration: underline;
+}

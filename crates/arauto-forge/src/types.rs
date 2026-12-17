@@ -282,6 +282,84 @@ pub enum ReviewEvent {
     Comment,
 }
 
+/// Lado do diff em que um comentário na linha se apoia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DiffSide {
+    /// Versão antiga (linha removida).
+    Left,
+    /// Versão nova (linha adicionada ou de contexto).
+    Right,
+}
+
+/// Comentário numa conversa de revisão do PR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct ReviewComment {
+    /// Identificador usado para responder.
+    #[ts(type = "number")]
+    pub id: u64,
+    /// Vazio quando a conta foi removida.
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    pub url: String,
+    /// Trecho de código a que o comentário se refere.
+    pub diff_hunk: String,
+}
+
+/// Conversa de revisão ancorada numa linha do diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct ReviewThread {
+    /// Identificador da conversa, usado para resolver.
+    pub id: String,
+    pub path: String,
+    pub side: DiffSide,
+    /// `None` quando o comentário saiu do diff (desatualizado).
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// Linha de quando o comentário foi escrito.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_line: Option<u32>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u32>,
+    pub resolved: bool,
+    pub outdated: bool,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_by: Option<String>,
+    /// A conta pode resolver ou reabrir esta conversa.
+    pub can_resolve: bool,
+    /// A primeira é a raiz; ordem cronológica.
+    pub comments: Vec<ReviewComment>,
+}
+
+/// Comentário novo na linha, enviado junto da revisão.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct NewReviewComment {
+    pub path: String,
+    pub line: u32,
+    pub side: DiffSide,
+    pub body: String,
+}
+
+/// Revisão a enviar: o veredito, o texto e os comentários na linha.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct NewReview {
+    /// Commit do PR que o revisor viu; os comentários nascem ancorados nele.
+    pub head_sha: String,
+    pub event: ReviewEvent,
+    pub body: String,
+    pub comments: Vec<NewReviewComment>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
