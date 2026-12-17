@@ -14,6 +14,9 @@ use arauto_forge::{
     Poll, PrComment, PrCommit, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent, forge_for,
     forge_for_host, login_http_client, parse_remote, unsupported_provider,
 };
+use arauto_forge::{
+    Detector, Instance, InstanceKind, capabilities_for, guess_kind, parse_instance_input,
+};
 use arauto_git::GitCli;
 use arauto_git::config;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
@@ -130,6 +133,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         repo_forge,
         forge_account,
         forge_login,
+        detect_instance,
         forge_logout,
         forge_repos,
         forge_device_start,
@@ -1278,11 +1282,87 @@ mod tests {
 
     #[test]
     fn forge_capabilities_follow_the_provider() {
-        let caps = provider_capabilities("github.com").unwrap();
-        assert!(caps.draft && !caps.merge_after);
+        let caps = provider_capabilities("github.com", None).unwrap();
+        assert!(caps.draft && !caps.merge_after && caps.device_flow);
         assert_eq!(
-            provider_capabilities("gitlab.com").unwrap_err().code,
+            provider_capabilities("gitlab.com", None).unwrap_err().code,
             ErrorCode::UnsupportedProvider
+        );
+        // GHE.com e GHES: o login pelo navegador não vale.
+        assert!(
+            !provider_capabilities("acme.ghe.com", None)
+                .unwrap()
+                .device_flow
+        );
+        let ghes = Instance {
+            kind: InstanceKind::Ghes,
+            provider: Some(Provider::GitHub),
+            host: "ghes.empresa.com".into(),
+            api_base: None,
+            version: Some("3.19".into()),
+            capabilities: capabilities_for(InstanceKind::Ghes, None),
+            message: None,
+        };
+        let caps = provider_capabilities("ghes.empresa.com", Some(ghes)).unwrap();
+        assert!(caps.draft && !caps.device_flow);
+        // Host que ninguém reconheceu: nada é prometido.
+        assert_eq!(
+            provider_capabilities("intranet.empresa.com", None)
+                .unwrap_err()
+                .code,
+            ErrorCode::UnsupportedProvider
+        );
+    }
+
+    #[test]
+    fn pick_forge_chooses_the_github_remote() {
+        let remotes = |v: &[(&str, &str)]| {
+            v.iter()
+                .map(|(n, u)| (n.to_string(), u.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let none = |_: &str| None;
+        // `origin` primeiro, mesmo vindo depois na lista.
+        let f = pick_forge(
+            remotes(&[
+                ("upstream", "git@github.com:outro/app.git"),
+                ("origin", "https://github.com/eu/app.git"),
+            ]),
+            none,
+        )
+        .unwrap();
+        assert_eq!(
+            (f.remote.as_str(), f.owner.as_str(), f.name.as_str()),
+            ("origin", "eu", "app")
+        );
+        assert_eq!(f.web_url, "https://github.com/eu/app");
+        // GHE.com sem cache.
+        let f = pick_forge(
+            remotes(&[("origin", "acme@acme.ghe.com:org/repo.git")]),
+            none,
+        )
+        .unwrap();
+        assert_eq!(
+            (f.host.as_str(), f.web_url.as_str()),
+            ("acme.ghe.com", "https://acme.ghe.com/org/repo")
+        );
+        // GHES: só com o cache.
+        let ghes = remotes(&[("origin", "git@ghes.empresa.com:time/app.git")]);
+        assert!(pick_forge(ghes.clone(), none).is_none());
+        let f = pick_forge(ghes, |h| {
+            (h == "ghes.empresa.com").then_some(Provider::GitHub)
+        })
+        .unwrap();
+        assert_eq!(f.host, "ghes.empresa.com");
+        // GitLab ainda não tem adaptador.
+        assert!(pick_forge(remotes(&[("origin", "git@gitlab.com:g/s/p.git")]), none).is_none());
+        let gitlab_cached = |_: &str| Some(Provider::GitLab);
+        assert!(
+            pick_forge(
+                remotes(&[("origin", "https://git.x.dev/a/b")]),
+                gitlab_cached
+            )
+            .is_none()
         );
     }
 
@@ -1356,18 +1436,123 @@ async fn repo_forge(state: State<'_, AppState>, repo: u32) -> Result<Option<Forg
 
 async fn detect_forge(state: &AppState, repo: u32) -> Result<Option<ForgeRepo>> {
     let root = state.session(repo)?.path().to_owned();
-    let mut remotes = ops::remote_urls(&state.git()?, &root).await?;
+    let remotes = ops::remote_urls(&state.git()?, &root).await?;
+    // Hosts que o palpite offline não resolve: só o cache de hosts pode dizer (sem rede).
+    let unresolved: Vec<String> = remotes
+        .iter()
+        .filter_map(|(_, url)| parse_remote(url))
+        .filter(|r| r.provider().is_none())
+        .map(|r| r.host)
+        .collect();
+    let cached = if unresolved.is_empty() {
+        Default::default()
+    } else {
+        cached_providers(unresolved).await
+    };
+    Ok(pick_forge(remotes, |host| cached.get(host).copied()))
+}
+
+/// O primeiro remoto (`origin` antes) que é do GitHub: github.com, GHE.com ou
+/// um host que o cache de hosts reconheceu como GHES.
+fn pick_forge(
+    mut remotes: Vec<(String, String)>,
+    cached: impl Fn(&str) -> Option<Provider>,
+) -> Option<ForgeRepo> {
     remotes.sort_by_key(|(name, _)| name != "origin");
-    Ok(remotes.into_iter().find_map(|(name, url)| {
-        let r = parse_remote(&url).filter(|r| r.is_github())?;
-        Some(ForgeRepo {
-            web_url: format!("https://{}/{}/{}", r.host, r.owner, r.name),
+    remotes.into_iter().find_map(|(name, url)| {
+        let r = parse_remote(&url)?;
+        let provider = r.provider().or_else(|| cached(&r.host));
+        // GitLab entra com os adaptadores dele (S19 a S21).
+        (provider == Some(Provider::GitHub)).then(|| ForgeRepo {
+            web_url: format!("https://{}/{}", r.host, r.full_path()),
             host: r.host,
             owner: r.owner,
             name: r.name,
             remote: name,
         })
-    }))
+    })
+}
+
+// --- Detecção de instância (GHES, GHE.com, GitLab) ---
+
+/// Quanto tempo vale o que a sondagem descobriu sobre um host.
+const HOST_CACHE_TTL_SECS: i64 = 24 * 60 * 60;
+
+/// Arquivo do cache de hosts; definido na abertura do app.
+static HOST_CACHE_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_host_cache_file(path: PathBuf) {
+    let _ = HOST_CACHE_FILE.set(path);
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// Abre o cache de hosts e roda `f` fora da thread do IPC. Cache que não abre
+/// vira "sem cache": nunca atrapalha o que o usuário pediu.
+async fn with_host_cache<T: Send + 'static>(
+    f: impl FnOnce(&arauto_store::HostCache) -> T + Send + 'static,
+) -> Option<T> {
+    let path = HOST_CACHE_FILE.get()?.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        arauto_store::HostCache::open(&path).ok().map(|c| f(&c))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn cached_instance_of(cache: &arauto_store::HostCache, host: &str) -> Option<Instance> {
+    let payload = cache
+        .get(host, now_secs(), HOST_CACHE_TTL_SECS)
+        .ok()
+        .flatten()?;
+    serde_json::from_str(&payload).ok()
+}
+
+async fn cached_instance(host: &str) -> Option<Instance> {
+    let host = host.to_owned();
+    with_host_cache(move |c| cached_instance_of(c, &host))
+        .await
+        .flatten()
+}
+
+async fn cached_providers(hosts: Vec<String>) -> std::collections::HashMap<String, Provider> {
+    with_host_cache(move |c| {
+        hosts
+            .into_iter()
+            .filter_map(|h| {
+                let provider = cached_instance_of(c, &h)?.provider?;
+                Some((h, provider))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Reconhece o provedor e a versão de uma instância a partir de um endereço:
+/// host, URL ou remoto git. Sempre responde; o que não se reconhece volta
+/// como `unknown`, com a razão.
+#[tauri::command]
+async fn detect_instance(url: String) -> Result<Instance> {
+    let host = parse_instance_input(&url).map(|h| h.host);
+    if let Some(host) = &host
+        && let Some(hit) = cached_instance(host).await
+    {
+        return Ok(hit);
+    }
+    let found = Detector::new()?.detect(&url).await;
+    if found.kind != InstanceKind::Unknown
+        && let Ok(payload) = serde_json::to_string(&found)
+    {
+        let host = found.host.clone();
+        with_host_cache(move |c| c.put(&host, &payload, now_secs())).await;
+    }
+    Ok(found)
 }
 
 /// O cofre do sistema pode bloquear (pedir para desbloquear): fora da thread do IPC.
@@ -1500,19 +1685,37 @@ async fn repo_client(state: &AppState, repo: u32) -> Result<(Box<dyn Forge>, For
             AppError::new(ErrorCode::Auth, "Nenhuma conta conectada a este host")
                 .with_action("Conecte a conta do GitHub")
         })?;
-    let remote = RemoteRef {
-        host: forge.host.clone(),
-        owner: forge.owner.clone(),
-        name: forge.name.clone(),
-    };
+    // `detect_forge` só devolve repositórios de GitHub (github.com, GHE.com ou GHES do cache).
+    let remote =
+        RemoteRef::new(&forge.host, forge_path(&forge)).with_provider(Some(Provider::GitHub));
     Ok((forge_for(&remote, &stored.token)?, forge, stored.login))
 }
 
-/// Capacidades do provedor de um host, sem consultar a rede.
-fn provider_capabilities(host: &str) -> Result<Capabilities> {
-    Provider::from_host(host)
-        .map(Provider::capabilities)
-        .ok_or_else(|| unsupported_provider(host))
+fn forge_path(f: &ForgeRepo) -> Vec<String> {
+    f.owner
+        .split('/')
+        .chain([f.name.as_str()])
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Capacidades do provedor de um host, sem consultar a rede: o que a sondagem
+/// guardou (versão incluída) ou, sem ela, o que o nome do host já diz.
+fn provider_capabilities(host: &str, cached: Option<Instance>) -> Result<Capabilities> {
+    let (kind, version) = match cached {
+        Some(i) => (
+            i.kind,
+            i.version.as_deref().and_then(arauto_forge::Version::parse),
+        ),
+        None => (guess_kind(host).unwrap_or(InstanceKind::Unknown), None),
+    };
+    match kind {
+        // GitLab entra com os adaptadores dele (S19 a S21).
+        InstanceKind::GitlabCom | InstanceKind::GitlabSelfManaged | InstanceKind::Unknown => {
+            Err(unsupported_provider(host))
+        }
+        _ => Ok(capabilities_for(kind, version)),
+    }
 }
 
 /// O que o provedor do repositório aberto sabe fazer, para a interface
@@ -1525,7 +1728,8 @@ async fn forge_capabilities(state: State<'_, AppState>, repo: u32) -> Result<Cap
             "Este repositório não tem remoto no GitHub",
         )
     })?;
-    provider_capabilities(&forge.host)
+    let cached = cached_instance(&forge.host).await;
+    provider_capabilities(&forge.host, cached)
 }
 
 /// Issues do repositório aberto; `mine` filtra as atribuídas à conta.
@@ -1821,7 +2025,11 @@ async fn forge_job_rerun(state: State<'_, AppState>, repo: u32, job: u64) -> Res
 
 #[tauri::command]
 async fn forge_logout(host: String) -> Result<()> {
-    vault(move || crate::secrets::delete(&host)).await
+    let forget = host.clone();
+    vault(move || crate::secrets::delete(&host)).await?;
+    // O que a sondagem descobriu sobre o host não precisa sobreviver à conta.
+    with_host_cache(move |c| c.forget(&forget)).await;
+    Ok(())
 }
 
 // --- Favoritos ---

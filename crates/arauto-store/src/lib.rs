@@ -12,7 +12,9 @@ use std::path::Path;
 use arauto_core::{AppError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod hosts;
 pub mod trust;
+pub use hosts::HostCache;
 pub use trust::TrustStore;
 
 /// Linhas do grafo por bloco gravado.

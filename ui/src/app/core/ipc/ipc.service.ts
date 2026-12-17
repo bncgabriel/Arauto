@@ -19,6 +19,7 @@ import type { DeviceCode } from './bindings/DeviceCode';
 import type { CommitDetails } from './bindings/CommitDetails';
 import type { ForgeAccount } from './bindings/ForgeAccount';
 import type { ForgeRepo } from './bindings/ForgeRepo';
+import type { Instance } from './bindings/Instance';
 import type { Blame } from './bindings/Blame';
 import type { FileCommit } from './bindings/FileCommit';
 import type { FileDiff } from './bindings/FileDiff';
@@ -165,6 +166,7 @@ interface Commands {
   merge: { args: R & { rev: string }; result: void };
   repo_forge: { args: R; result: ForgeRepo | null };
   forge_account: { args: { host: string }; result: ForgeAccount | null };
+  detect_instance: { args: { url: string }; result: Instance };
   forge_login: { args: { host: string; token: string }; result: ForgeAccount };
   forge_logout: { args: { host: string }; result: void };
   forge_repos: { args: { host: string }; result: AccountRepo[] };

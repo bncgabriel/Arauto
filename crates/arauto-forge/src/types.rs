@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Provedor de hospedagem de um repositório.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum Provider {
@@ -13,10 +13,18 @@ pub enum Provider {
 }
 
 impl Provider {
-    /// Provedor de um host. Só github.com por enquanto; GHES, GHE.com e GitLab
-    /// entram com os adaptadores deles.
+    /// Provedor de um host, sem rede: github.com, `SUB.ghe.com` (um rótulo só) e
+    /// gitlab.com. GHES e GitLab auto-hospedado só se descobrem pela sondagem
+    /// (`detect`).
     pub fn from_host(host: &str) -> Option<Self> {
-        (host == "github.com").then_some(Self::GitHub)
+        match host {
+            "github.com" => Some(Self::GitHub),
+            "gitlab.com" => Some(Self::GitLab),
+            _ => host
+                .strip_suffix(".ghe.com")
+                .filter(|sub| !sub.is_empty() && !sub.contains('.'))
+                .map(|_| Self::GitHub),
+        }
     }
 
     /// O que o provedor sabe fazer, sem precisar de um cliente conectado.
@@ -42,7 +50,7 @@ impl Provider {
 }
 
 /// O que o provedor sabe fazer, para a interface esconder o que não existe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Capabilities {
     /// Pull request em rascunho.

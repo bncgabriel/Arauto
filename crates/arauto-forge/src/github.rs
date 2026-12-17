@@ -379,14 +379,9 @@ struct ApiError {
 }
 
 impl GitHub {
-    /// `host` é `github.com`; a API fica em `api.github.com`.
+    /// `host` é github.com, `SUB.ghe.com` ou um GHES; a API fica onde `api_base_for_host` diz.
     pub fn new(host: &str, token: &str) -> Result<Self, AppError> {
-        let api = if host == "github.com" {
-            "https://api.github.com".to_owned()
-        } else {
-            format!("https://{host}/api/v3")
-        };
-        Self::with_api(host, &api, token)
+        Self::with_api(host, &crate::detect::api_base_for_host(host), token)
     }
 
     /// Com a URL da API explícita (testes contra um servidor falso).
@@ -946,6 +941,17 @@ mod tests {
     use super::*;
     use wiremock::matchers::{body_partial_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn new_uses_the_api_base_of_each_kind_of_host() {
+        for (host, api) in [
+            ("github.com", "https://api.github.com"),
+            ("acme.ghe.com", "https://api.acme.ghe.com"),
+            ("ghes.empresa.com", "https://ghes.empresa.com/api/v3"),
+        ] {
+            assert_eq!(GitHub::new(host, "tok").unwrap().api, api, "{host}");
+        }
+    }
 
     #[tokio::test]
     async fn user_sends_token_and_reads_login() {

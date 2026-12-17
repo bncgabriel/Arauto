@@ -90,7 +90,7 @@ pub async fn probe(host: &str) -> NetProbe {
     }
 }
 
-fn describe(e: &reqwest::Error) -> String {
+pub(crate) fn describe(e: &reqwest::Error) -> String {
     use std::error::Error;
     // A causa mais interna costuma ser a mais útil (certificado, DNS…).
     let mut cause: &dyn Error = e;

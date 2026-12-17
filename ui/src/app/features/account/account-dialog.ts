@@ -9,9 +9,11 @@ import {
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 import { AccountsStore, GITHUB_HOST } from '../../core/forge/accounts.store';
+import type { Instance } from '../../core/ipc/bindings/Instance';
 import type { DeviceCode } from '../../core/ipc/bindings/DeviceCode';
 import { IpcError, IpcService } from '../../core/ipc/ipc.service';
 import { ProviderBadge } from '../../core/ui/provider';
+import { canConnect, instanceLabel, looksLikeInstanceInput, providerKindOf } from './instance';
 
 type Method = 'browser' | 'token';
 
@@ -46,16 +48,29 @@ export class AccountDialog {
   protected readonly remaining = signal(0);
   private timer: ReturnType<typeof setInterval> | undefined;
 
+  /** Resultado da sondagem do endereço digitado (instância própria). */
+  protected readonly detected = signal<Instance | undefined>(undefined);
+  protected readonly detecting = signal(false);
+  /** Descarta a resposta de uma sondagem que ficou para trás. */
+  private detectSeq = 0;
+
   /** Host escolhido (sem https://). */
-  protected readonly host = computed(() => {
-    if (this.hosting() === 'cloud') return GITHUB_HOST;
-    const raw = this.serverUrl().trim();
-    try {
-      return new URL(raw.includes('://') ? raw : `https://${raw}`).host;
-    } catch {
-      return '';
-    }
+  protected readonly host = computed(() =>
+    this.hosting() === 'cloud' ? GITHUB_HOST : (this.detected()?.host ?? ''),
+  );
+  protected readonly detectedLabel = computed(() => {
+    const i = this.detected();
+    return i ? instanceLabel(i) : '';
   });
+  protected readonly detectedProvider = computed(() => {
+    const i = this.detected();
+    return i ? providerKindOf(i) : undefined;
+  });
+  protected readonly gitlabDetected = computed(() => this.detected()?.provider === 'gitlab');
+  /** Dá para conectar com o que foi escolhido. */
+  protected readonly connectable = computed(
+    () => this.hosting() === 'cloud' || canConnect(this.detected()),
+  );
 
   /** O navegador só funciona no github.com, onde o app está registrado. */
   protected readonly browserAvailable = computed(
@@ -69,10 +84,40 @@ export class AccountDialog {
   );
 
   constructor() {
+    if (this.hosting() === 'server' && this.serverUrl()) void this.detect();
     inject(DestroyRef).onDestroy(() => {
       clearInterval(this.timer);
       if (this.waiting()) void this.ipc.call('forge_device_cancel');
     });
+  }
+
+  /** Pergunta ao núcleo que instância é o endereço digitado. */
+  protected async detect(): Promise<void> {
+    const url = this.serverUrl().trim();
+    const seq = ++this.detectSeq;
+    this.detected.set(undefined);
+    this.error.set(undefined);
+    if (!looksLikeInstanceInput(url)) {
+      this.detecting.set(false);
+      return;
+    }
+    this.detecting.set(true);
+    try {
+      const found = await this.ipc.call('detect_instance', { url });
+      if (seq === this.detectSeq) this.detected.set(found);
+    } catch (e) {
+      if (seq === this.detectSeq) this.error.set(e instanceof IpcError ? e.message : String(e));
+    } finally {
+      if (seq === this.detectSeq) this.detecting.set(false);
+    }
+  }
+
+  protected setServerUrl(value: string): void {
+    this.serverUrl.set(value);
+    // Endereço mudou: o resultado antigo não vale mais.
+    this.detectSeq++;
+    this.detected.set(undefined);
+    this.detecting.set(false);
   }
 
   protected setHosting(h: 'cloud' | 'server'): void {
@@ -141,7 +186,7 @@ export class AccountDialog {
 
   protected async connectToken(): Promise<void> {
     const host = this.host();
-    if (!host || !this.token().trim()) return;
+    if (!host || !this.connectable() || !this.token().trim()) return;
     this.error.set(undefined);
     try {
       const account = await this.accounts.loginWithToken(host, this.token());
