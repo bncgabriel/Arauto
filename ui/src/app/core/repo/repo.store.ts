@@ -432,6 +432,17 @@ export class RepoStore {
     this.recent.set(list);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   }
+
+  /**
+   * Põe de volta em Recentes um repositório que saiu da lista (ex.: ao
+   * desfavoritar). Vai para o fim, com data zerada; se a lista está cheia, sai o último.
+   */
+  rememberRecent(path: string, name: string): void {
+    if (this.recent().some((r) => r.path === path)) return;
+    const list = [...this.recent().slice(0, MAX_RECENT - 1), { path, name, openedAt: 0 }];
+    this.recent.set(list);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  }
 }
 
 function loadRecent(): RecentRepo[] {

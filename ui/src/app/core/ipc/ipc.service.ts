@@ -190,6 +190,7 @@ interface Commands {
   fetch: { args: R & { prune?: boolean }; result: void };
   pull: { args: R; result: void };
   push: { args: R & { forceWithLease: boolean }; result: void };
+  paths_missing: { args: { paths: string[] }; result: string[] };
 }
 
 /** Eventos emitidos pelo núcleo Rust: nome → carga. */
