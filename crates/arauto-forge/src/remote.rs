@@ -1,5 +1,7 @@
 //! Leitura da URL de um remoto para descobrir provedor, dono e repositório.
 
+use crate::types::Provider;
+
 /// Repositório apontado por um remoto: `host/dono/nome`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRef {
@@ -12,6 +14,11 @@ impl RemoteRef {
     /// Só github.com por enquanto; GHES, GHE.com e GitLab vêm com a F3 completa.
     pub fn is_github(&self) -> bool {
         self.host == "github.com"
+    }
+
+    /// Provedor do host, se for um que o Arauto conhece.
+    pub fn provider(&self) -> Option<Provider> {
+        Provider::from_host(&self.host)
     }
 }
 
@@ -101,5 +108,14 @@ mod tests {
             assert_eq!(parse_remote(url), None, "{url}");
         }
         assert!(!parse_remote("git@gitlab.com:a/b.git").unwrap().is_github());
+    }
+
+    #[test]
+    fn provider_of_remote() {
+        use crate::types::Provider;
+        let gh = parse_remote("git@github.com:a/b.git").unwrap();
+        assert_eq!(gh.provider(), Some(Provider::GitHub));
+        let gl = parse_remote("git@gitlab.com:a/b.git").unwrap();
+        assert_eq!(gl.provider(), None);
     }
 }

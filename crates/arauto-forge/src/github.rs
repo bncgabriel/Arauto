@@ -1125,6 +1125,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn github_through_dyn_forge_behaves_like_before() {
+        use crate::forge::Forge;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/octo/app/pulls"))
+            .and(query_param("state", "closed"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([pull_json(7, true), pull_json(8, false)])),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let gh = GitHub::with_api("github.com", &server.uri(), "tok").unwrap();
+        let direct = gh.pulls("octo", "app", IssueState::Closed).await.unwrap();
+        let forge: Box<dyn Forge> = Box::new(gh);
+        let via_trait = forge
+            .pulls("octo", "app", IssueState::Closed)
+            .await
+            .unwrap();
+        assert_eq!(direct, via_trait);
+        assert_eq!(via_trait[0].state, PrState::Merged);
+    }
+
+    #[tokio::test]
     async fn pull_details_gather_everything_and_tolerate_missing_checks() {
         let server = MockServer::start().await;
         let get = |p: &str, body: serde_json::Value| {

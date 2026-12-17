@@ -21,6 +21,8 @@ pub enum ErrorCode {
     Auth,
     /// A API do GitHub/GitLab recusou a operação.
     Forge,
+    /// O host do remoto não é de um provedor que o Arauto conheça.
+    UnsupportedProvider,
     Internal,
 }
 
