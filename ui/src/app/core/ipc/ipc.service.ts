@@ -33,6 +33,7 @@ import type { MergeMethod } from './bindings/MergeMethod';
 import type { MergePreview } from './bindings/MergePreview';
 import type { NewPull } from './bindings/NewPull';
 import type { PullOptions } from './bindings/PullOptions';
+import type { PrHead } from './bindings/PrHead';
 import type { PullRequest } from './bindings/PullRequest';
 import type { PullView } from './bindings/PullView';
 import type { ReviewEvent } from './bindings/ReviewEvent';
@@ -179,6 +180,7 @@ interface Commands {
   forge_issue_assign: { args: R & { number: number }; result: Issue };
   forge_issue_create: { args: R & { issue: NewIssue }; result: Issue };
   forge_pulls: { args: R & { prState: IssueState }; result: PullRequest[] };
+  forge_pr_heads: { args: R; result: PrHead[] };
   forge_pull: { args: R & { number: number }; result: PullView };
   forge_pull_options: { args: R; result: PullOptions };
   forge_pull_compare: { args: R & { base: string; head: string }; result: Comparison };

@@ -14,8 +14,13 @@ import {
   viewChild,
 } from '@angular/core';
 
+import { openUrl } from '@tauri-apps/plugin-opener';
+
+import { badgeOf } from '../../core/forge/pr-heads';
+import { PrHeadsStore } from '../../core/forge/pr-heads.store';
 import { AvatarCache, initials } from '../../core/graph/avatars';
 import { decodeWindow, type GraphRow } from '../../core/graph/graph-wire';
+import type { PrHead } from '../../core/ipc/bindings/PrHead';
 import type { RepoSummary } from '../../core/ipc/bindings/RepoSummary';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
@@ -56,10 +61,12 @@ export class GraphView {
   protected readonly drag = inject(BranchDrag);
   protected readonly avatars = inject(AvatarCache);
   private readonly settings = inject(SettingsStore);
+  private readonly prHeads = inject(PrHeadsStore);
 
   readonly repo = input.required<RepoSummary>();
 
   protected readonly rowHeight = GRAPH_METRICS.rowHeight;
+  protected readonly badgeOf = badgeOf;
   /** SHA copiado há pouco (mostra o ✓). */
   protected readonly copied = signal<string | undefined>(undefined);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
@@ -127,6 +134,8 @@ export class GraphView {
   });
 
   constructor() {
+    // O selo de PR e CI só é carregado enquanto o grafo está na tela.
+    this.destroyRef.onDestroy(this.prHeads.attach());
     // Repositório trocado: volta ao topo. Mesmo repositório com grafo novo
     // (commit, fetch…): só descarta as páginas e mantém a posição.
     let lastRepoId: number | undefined;
@@ -244,6 +253,16 @@ export class GraphView {
     if (ref === this.store.currentBranch()) return 'current';
     if (this.drag.isLocal(ref)) return 'local';
     return this.drag.isBranch(ref) ? 'remote' : 'tag';
+  }
+
+  /** PRs abertos cujo commit de topo é este (os selos ao lado das etiquetas). */
+  protected headsOf(id: string): readonly PrHead[] {
+    return this.prHeads.bySha().get(id) ?? [];
+  }
+
+  protected openPr(event: Event, pr: PrHead): void {
+    event.stopPropagation();
+    if (pr.url.startsWith('https://')) void openUrl(pr.url);
   }
 
   protected switchTo(event: Event, ref: string): void {

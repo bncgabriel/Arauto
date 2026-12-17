@@ -11,7 +11,7 @@ use arauto_forge::{
     AccountRepo, Capabilities, Check, Comparison, CreatedPull, DeviceCode, DeviceFlow, Forge,
     ForgeAccount, ForgeRepo, GITHUB_CLIENT_ID, GITHUB_SCOPES, Issue, IssueOptions, IssueState,
     JobLog, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PipelineJob, PipelineRun,
-    Poll, PrComment, PrCommit, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent,
+    Poll, PrComment, PrCommit, PrHead, PrReview, Provider, PullRequest, RemoteRef, ReviewEvent,
     forge_for_account, forge_for_host, forge_for_host_account, login_http_client, parse_remote,
     unsupported_provider,
 };
@@ -145,6 +145,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_issue_assign,
         forge_issue_create,
         forge_pulls,
+        forge_pr_heads,
         forge_pull,
         forge_pull_options,
         forge_pull_compare,
@@ -1273,6 +1274,12 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pr_heads_default_is_empty_for_providers_without_it() {
+        let forge = FakeForge { people: Ok(vec![]) };
+        assert!(forge.pr_heads("octo", "app").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn pull_options_go_on_without_collaborators() {
         let forge = FakeForge {
             people: Err(AppError::new(ErrorCode::Forge, "sem permissão")),
@@ -1802,6 +1809,13 @@ async fn forge_pulls(
 ) -> Result<Vec<PullRequest>> {
     let (gh, f, _) = repo_client(&state, repo).await?;
     gh.pulls(&f.owner, &f.name, pr_state).await
+}
+
+/// PRs abertos com o CI do commit de topo, para o selo no grafo.
+#[tauri::command]
+async fn forge_pr_heads(state: State<'_, AppState>, repo: u32) -> Result<Vec<PrHead>> {
+    let (gh, f, _) = repo_client(&state, repo).await?;
+    gh.pr_heads(&f.owner, &f.name).await
 }
 
 /// Detalhe do pull request, com os arquivos no formato de diff do app.

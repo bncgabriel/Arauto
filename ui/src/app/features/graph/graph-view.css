@@ -205,6 +205,45 @@
   outline-offset: 1px;
 }
 
+.pr-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.pr-badge:hover {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+
+.ci-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.pr-badge[data-ci='success'] .ci-dot {
+  background: var(--success);
+}
+
+.pr-badge[data-ci='failure'] .ci-dot {
+  background: var(--danger);
+}
+
+.pr-badge[data-ci='pending'] .ci-dot {
+  background: var(--warning);
+}
+
 .head-tag {
   flex: none;
   padding: 0 5px;

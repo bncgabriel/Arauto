@@ -114,6 +114,31 @@ pub enum PrState {
     Merged,
 }
 
+/// Estado do CI de um commit, já combinado: falha > pendente > sucesso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CiState {
+    Success,
+    Failure,
+    Pending,
+    /// Sem status nem check runs.
+    None,
+}
+
+/// PR aberto e o CI do commit de topo da branch dele.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PrHead {
+    pub number: u32,
+    /// SHA completo do commit de topo, em minúsculas.
+    pub head_sha: String,
+    /// Endereço do PR no navegador.
+    pub url: String,
+    pub draft: bool,
+    pub ci_state: CiState,
+}
+
 /// Linha da lista de pull requests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
