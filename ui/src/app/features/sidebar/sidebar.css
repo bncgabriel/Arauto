@@ -127,6 +127,11 @@ h2 {
   color: var(--warning);
 }
 
+.item.hidden-branch .name {
+  opacity: 0.55;
+}
+
+.eye,
 .more {
   flex: none;
   width: 24px;
@@ -138,6 +143,9 @@ h2 {
   visibility: hidden;
 }
 
+.item:hover .eye,
+.eye.off,
+.eye:focus-visible,
 .item:hover .more,
 .account:hover .more,
 .more:focus-visible {

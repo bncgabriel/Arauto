@@ -1,0 +1,16 @@
+---
+source: crates/arauto-repo/src/filter_tests.rs
+expression: render(&s)
+---
+*      m2  (HEAD, main)
+*      merge feature-a de novo
+* |    merge feature-b
+| * |  a3
+| | *  b2
+| | *  merge main em feature-b
+* | |  merge feature-a
+| | *  b1
+* |    m1
+| *    a2
+| *    a1
+*      base
