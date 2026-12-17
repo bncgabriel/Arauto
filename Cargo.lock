@@ -125,6 +125,7 @@ dependencies = [
  "arauto-graph",
  "gix",
  "insta",
+ "rustix",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
