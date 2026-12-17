@@ -131,7 +131,17 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_job_rerun,
         fetch_pull,
         forge_my_work,
+        askpass_reply,
     ]
+}
+
+#[tauri::command]
+fn askpass_reply(
+    id: u32,
+    answer: Option<String>,
+    broker: State<'_, std::sync::Arc<crate::askpass::Broker>>,
+) -> bool {
+    broker.reply(id, answer)
 }
 
 #[tauri::command]

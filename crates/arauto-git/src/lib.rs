@@ -13,6 +13,6 @@ pub mod status;
 pub mod undo;
 pub mod version;
 
-pub use cli::{GitCli, GitOutput, RunOpts};
+pub use cli::{Askpass, AskpassRuns, GitCli, GitOutput, RunOpts};
 pub use read::{History, RefTip, open_repo};
 pub use version::{GitVersion, MIN_GIT_VERSION};

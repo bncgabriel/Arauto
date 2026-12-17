@@ -20,6 +20,7 @@ import { AutoFetch } from './core/repo/auto-fetch';
 import { RepoStore } from './core/repo/repo.store';
 import { undoLabel } from './core/repo/undo-label';
 import { DialogHost } from './core/ui/dialog-host/dialog-host';
+import { AskpassDialog } from './features/askpass/askpass-dialog';
 import { NetworkSettings } from './core/settings/network';
 import { SettingsStore } from './core/settings/settings.store';
 import { DialogService } from './core/ui/dialog.service';
@@ -81,6 +82,7 @@ const PENDING_LABEL: Record<PendingOp, string> = {
     CommitPanel,
     DiffPanel,
     DialogHost,
+    AskpassDialog,
     Home,
     CloneDialog,
     BranchDialog,

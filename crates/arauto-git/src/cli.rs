@@ -1,12 +1,15 @@
 //! Runner do `git` do sistema.
 //!
 //! Ambiente fixo em toda execução: `LC_ALL=C` para a saída ser parseável,
-//! nenhum prompt no terminal (o helper de askpass que leva o pedido para a
-//! interface chega junto com push/pull na F2) e, em leituras,
+//! nenhum prompt no terminal (nos comandos de rede, senha e passphrase vão
+//! para a interface pelo helper de askpass, ver [`Askpass`]) e, em leituras,
 //! `GIT_OPTIONAL_LOCKS=0` para não disputar o index com o usuário.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use arauto_core::{AppError, ErrorCode, JobContext};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -36,6 +39,80 @@ pub struct RunOpts<'a> {
     pub read_only: bool,
 }
 
+/// Variáveis que o runner passa ao helper de askpass (o próprio app).
+pub const ENV_ASKPASS_ENDPOINT: &str = "ARAUTO_ASKPASS_ENDPOINT";
+pub const ENV_ASKPASS_TOKEN: &str = "ARAUTO_ASKPASS_TOKEN";
+pub const ENV_ASKPASS_RUN: &str = "ARAUTO_ASKPASS_RUN";
+
+/// Execuções de rede em andamento que o usuário cancelou num pedido de
+/// credencial. Compartilhado entre o servidor de askpass (que marca) e o
+/// runner (que consulta quando o git falha).
+#[derive(Debug, Default)]
+pub struct AskpassRuns {
+    last: AtomicU64,
+    cancelled: Mutex<HashSet<u64>>,
+}
+
+impl AskpassRuns {
+    /// O usuário clicou em Cancelar num pedido da execução `run`.
+    pub fn mark_cancelled(&self, run: u64) {
+        self.cancelled.lock().unwrap().insert(run);
+    }
+
+    /// Se o usuário cancelou um pedido dessa execução (sem consumir a marca).
+    pub fn was_cancelled(&self, run: u64) -> bool {
+        self.cancelled.lock().unwrap().contains(&run)
+    }
+
+    fn start(&self) -> u64 {
+        self.last.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn take_cancelled(&self, run: u64) -> bool {
+        self.cancelled.lock().unwrap().remove(&run)
+    }
+}
+
+/// Como o git e o ssh chegam à interface quando precisam de senha: o próprio
+/// executável do app é o `GIT_ASKPASS`/`SSH_ASKPASS` e fala com o servidor
+/// local em `endpoint`, provando-se com `token`.
+#[derive(Debug, Clone)]
+pub struct Askpass {
+    exe: PathBuf,
+    endpoint: String,
+    token: String,
+    runs: Arc<AskpassRuns>,
+}
+
+impl Askpass {
+    pub fn new(
+        exe: impl Into<PathBuf>,
+        endpoint: impl Into<String>,
+        token: impl Into<String>,
+        runs: Arc<AskpassRuns>,
+    ) -> Self {
+        Self {
+            exe: exe.into(),
+            endpoint: endpoint.into(),
+            token: token.into(),
+            runs,
+        }
+    }
+
+    /// Variáveis de ambiente de uma execução.
+    fn envs(&self, run: u64) -> Vec<(&'static str, String)> {
+        let exe = self.exe.to_string_lossy().into_owned();
+        vec![
+            ("GIT_ASKPASS", exe.clone()),
+            ("SSH_ASKPASS", exe),
+            ("SSH_ASKPASS_REQUIRE", "force".to_owned()),
+            (ENV_ASKPASS_ENDPOINT, self.endpoint.clone()),
+            (ENV_ASKPASS_TOKEN, self.token.clone()),
+            (ENV_ASKPASS_RUN, run.to_string()),
+        ]
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GitCli {
     program: PathBuf,
@@ -43,6 +120,8 @@ pub struct GitCli {
     /// Ajudante de credencial do app, usado só nos comandos de rede. Vai
     /// depois dos ajudantes que o usuário já configurou: eles têm prioridade.
     credential_helper: Option<String>,
+    /// Leva perguntas de senha/passphrase/host do git e do ssh para a interface.
+    askpass: Option<Askpass>,
 }
 
 impl GitCli {
@@ -79,6 +158,7 @@ impl GitCli {
             program,
             version,
             credential_helper: None,
+            askpass: None,
         })
     }
 
@@ -112,6 +192,12 @@ impl GitCli {
     /// (ex.: `!'/caminho/arauto' --git-credential`).
     pub fn with_credential_helper(mut self, helper: Option<String>) -> Self {
         self.credential_helper = helper;
+        self
+    }
+
+    /// Perguntas de credencial dos comandos de rede passam a ir para a interface.
+    pub fn with_askpass(mut self, askpass: Option<Askpass>) -> Self {
+        self.askpass = askpass;
         self
     }
 
@@ -193,6 +279,13 @@ impl GitCli {
                 None => cmd.env_remove(k),
             };
         }
+        let askpass_run = self.askpass.as_ref().map(|askpass| {
+            let run = askpass.runs.start();
+            for (k, v) in askpass.envs(run) {
+                cmd.env(k, v);
+            }
+            (askpass.runs.clone(), run)
+        });
         cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -215,7 +308,14 @@ impl GitCli {
         };
         let stdout = stdout_task.await.map_err(join_err)??;
         let stderr = stderr_task.await.map_err(join_err)??;
-        finish(status, GitOutput { stdout, stderr }, args)
+        let res = finish(status, GitOutput { stdout, stderr }, args);
+        if let Some((runs, run)) = askpass_run {
+            let cancelled = runs.take_cancelled(run);
+            if res.is_err() && cancelled {
+                return Err(AppError::new(ErrorCode::Cancelled, "Cancelado"));
+            }
+        }
+        res
     }
 
     fn command(&self, cwd: &Path, args: &[&str]) -> Command {
@@ -712,6 +812,110 @@ mod tests {
             .output()
             .unwrap();
         assert!(marker.exists(), "o controle deveria ter executado o filtro");
+    }
+
+    /// "git" de mentira: informa a versão e, em qualquer outro comando, mostra
+    /// no stderr o ambiente que recebeu e falha.
+    #[cfg(unix)]
+    fn fake_git(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("git-falso");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'git version 2.43.0'; exit 0; fi\n\
+             env | grep -E '^(GIT_ASKPASS|SSH_ASKPASS|SSH_ASKPASS_REQUIRE|GIT_TERMINAL_PROMPT|ARAUTO_ASKPASS_[A-Z]+)=' >&2\n\
+             exit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// Escrever e executar o script logo em seguida pode dar "Text file busy"
+    /// quando outro teste faz `fork` nesse intervalo; tenta de novo.
+    #[cfg(unix)]
+    async fn fake_git_cli(dir: &Path) -> GitCli {
+        let program = fake_git(dir);
+        for _ in 0..50 {
+            if let Ok(git) = GitCli::with_program(&program).await {
+                return git;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        GitCli::with_program(&program).await.unwrap()
+    }
+
+    async fn run_fake_fetch(git: &GitCli, dir: &Path) -> AppError {
+        let queue = JobQueue::new();
+        let cwd = dir.to_path_buf();
+        let git = git.clone();
+        let (_, handle) = queue.submit("r", JobKind::Write, "fetch", move |ctx| async move {
+            git.run_job(&cwd, &["fetch"], &ctx).await
+        });
+        handle.await.unwrap().unwrap_err()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn network_commands_get_the_askpass_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = Arc::new(AskpassRuns::default());
+        let git = fake_git_cli(dir.path())
+            .await
+            .with_askpass(Some(Askpass::new(
+                "/opt/arauto/arauto",
+                "/run/arauto.sock",
+                "segredo",
+                runs,
+            )));
+        let err = run_fake_fetch(&git, dir.path()).await;
+        assert_eq!(err.code, ErrorCode::GitFailed);
+        for want in [
+            "GIT_ASKPASS=/opt/arauto/arauto",
+            "SSH_ASKPASS=/opt/arauto/arauto",
+            "SSH_ASKPASS_REQUIRE=force",
+            "GIT_TERMINAL_PROMPT=0",
+            "ARAUTO_ASKPASS_ENDPOINT=/run/arauto.sock",
+            "ARAUTO_ASKPASS_TOKEN=segredo",
+            "ARAUTO_ASKPASS_RUN=1",
+        ] {
+            assert!(
+                err.message.contains(want),
+                "faltou {want} em {}",
+                err.message
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn without_askpass_nothing_is_exported() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = fake_git_cli(dir.path()).await;
+        let err = run_fake_fetch(&git, dir.path()).await;
+        assert!(!err.message.contains("ARAUTO_ASKPASS"), "{}", err.message);
+    }
+
+    /// Cancelar o pedido de senha derruba o job como "Cancelado"; sem o
+    /// clique em Cancelar, a falha segue o caminho normal.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_the_prompt_cancels_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = Arc::new(AskpassRuns::default());
+        let git = fake_git_cli(dir.path())
+            .await
+            .with_askpass(Some(Askpass::new("/x/arauto", "/s", "t", runs.clone())));
+
+        runs.mark_cancelled(1); // a primeira execução é a de número 1
+        let err = run_fake_fetch(&git, dir.path()).await;
+        assert_eq!(err.code, ErrorCode::Cancelled);
+        assert_eq!(err.message, "Cancelado");
+
+        // A marca vale uma vez só: a execução 2 falha normalmente.
+        let err = run_fake_fetch(&git, dir.path()).await;
+        assert_eq!(err.code, ErrorCode::GitFailed);
     }
 
     #[test]
