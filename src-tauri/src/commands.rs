@@ -17,9 +17,11 @@ use arauto_git::GitCli;
 use arauto_git::config;
 use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
 use arauto_git::history::{self, Blame, FileCommit};
+use arauto_git::lfs;
 use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
+use arauto_git::submodule::{self, Submodule};
 use arauto_git::undo::{self, UndoHistory, UndoState};
 use arauto_repo::RepoSession;
 use serde::Serialize;
@@ -102,6 +104,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         push_tag,
         fetch,
         pull,
+        submodules,
+        submodule_update,
+        lfs_file,
+        lfs_pull,
+        lfs_track,
         push,
         repo_forge,
         forge_account,
@@ -534,6 +541,22 @@ async fn rebase_plan(
     ops::rebase_plan(&state.git()?, &root, &onto).await
 }
 
+/// Submódulos do repositório, com estado e se estão sujos.
+#[tauri::command]
+async fn submodules(state: State<'_, AppState>, repo: u32) -> Result<Vec<Submodule>> {
+    let root = state.session(repo)?.path().to_owned();
+    submodule::list(&state.git()?, &root).await
+}
+
+/// `path` casa com `filter=lfs` nos `.gitattributes` da árvore de trabalho.
+#[tauri::command]
+async fn lfs_file(state: State<'_, AppState>, repo: u32, path: String) -> Result<bool> {
+    let root = state.session(repo)?.path().to_owned();
+    tokio::task::spawn_blocking(move || lfs::is_tracked(&root, &path))
+        .await
+        .map_err(internal)
+}
+
 // --- Escritas ---
 
 /// Roda `f` pela fila (escrita, uma por vez no repositório). Ao terminar, com
@@ -765,6 +788,12 @@ net_cmd!(fetch, "Fetch", (prune: Option<bool>), |git, root, ctx| ops::fetch(
 net_cmd!(fetch_pull, "Baixar pull request", (remote: String, number: u32), |git, root, ctx| async move {
     ops::fetch_pull(&git, &root, &remote, number, &ctx).await.map(drop)
 });
+net_cmd!(submodule_update, "Atualizar submódulos", (paths: Vec<String>, init: bool),
+    |git, root, ctx| submodule::update(&git, &root, &paths, init, &ctx));
+net_cmd!(lfs_pull, "Baixar arquivos LFS", (), |git, root, ctx| {
+    lfs::pull(&git, &root, &ctx)
+});
+write_cmd!(lfs_track, "Rastrear com LFS", (pattern: String), |git, root| lfs::track(&git, &root, &pattern));
 net_cmd!(pull, "Pull", (), |git, root, ctx| ops::pull(
     &git, &root, &ctx
 ));

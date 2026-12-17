@@ -239,6 +239,48 @@
         </div>
       }
     </details>
+
+    @if (submodules.error()) {
+      <p class="hint">Não foi possível ler os submódulos.</p>
+    } @else if (submoduleList().length) {
+      <details open>
+        <summary>
+          <span>Submódulos</span><span class="count">{{ submoduleList().length }}</span>
+        </summary>
+        @for (m of submoduleList(); track m.path) {
+          <div class="item" (contextmenu)="toggleMenu($event, 'submodule:' + m.path)">
+            <button
+              type="button"
+              class="name"
+              (dblclick)="submodule(m, 'open')"
+              [title]="m.path + '\n' + submoduleLabel(m)"
+            >
+              <span class="label">{{ m.path }}</span>
+              <span class="track" [class.gone]="m.state === 'conflict'">{{
+                submoduleLabel(m)
+              }}</span>
+            </button>
+            <button
+              type="button"
+              class="more"
+              aria-label="Ações do submódulo"
+              (click)="toggleMenu($event, 'submodule:' + m.path)"
+            >
+              ⋯
+            </button>
+            @if (menu() === 'submodule:' + m.path) {
+              <div class="menu" role="menu">
+                @for (a of submoduleActions(m); track a) {
+                  <button type="button" role="menuitem" (click)="submodule(m, a)">
+                    {{ submoduleActionLabel(a) }}
+                  </button>
+                }
+              </div>
+            }
+          </div>
+        }
+      </details>
+    }
   </section>
 
   <span class="fill"></span>

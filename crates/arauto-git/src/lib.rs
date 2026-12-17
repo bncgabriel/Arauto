@@ -6,10 +6,12 @@ pub mod cli;
 pub mod config;
 pub mod diff;
 pub mod history;
+pub mod lfs;
 pub mod ops;
 pub mod read;
 pub mod refs;
 pub mod status;
+pub mod submodule;
 pub mod undo;
 pub mod version;
 

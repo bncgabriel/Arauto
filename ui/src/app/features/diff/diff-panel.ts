@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -16,6 +17,8 @@ import { DialogService } from '../../core/ui/dialog.service';
 import { BlameView } from './blame-view';
 import { DiffView, type HunkRequest } from './diff-view';
 import { FileHistory } from './file-history';
+import { LfsSupport } from './lfs-support';
+import { lfsActions, suggestLfsPattern, type LfsAction } from './lfs';
 
 const MODE_KEY = 'arauto.diffMode';
 
@@ -27,15 +30,20 @@ export type DiffTab = 'diff' | 'file' | 'blame' | 'history';
  */
 @Component({
   selector: 'app-diff-panel',
-  imports: [DiffView, BlameView, FileHistory],
+  imports: [DiffView, BlameView, FileHistory, NgTemplateOutlet],
   templateUrl: './diff-panel.html',
   styleUrl: './diff-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:click)': 'lfsMenu.set(false)',
+    '(document:keydown.escape)': 'lfsMenu.set(false)',
+  },
 })
 export class DiffPanel {
   private readonly ipc = inject(IpcService);
   private readonly dialogs = inject(DialogService);
   private readonly commit = inject(CommitData);
+  private readonly lfsSupport = inject(LfsSupport);
   protected readonly store = inject(RepoStore);
 
   protected readonly split = signal(localStorage.getItem(MODE_KEY) === 'split');
@@ -103,6 +111,49 @@ export class DiffPanel {
       note: sel.staged ? 'no stage' : 'fora do stage',
     };
   });
+
+  /** O arquivo casa com `filter=lfs` nos `.gitattributes` da árvore de trabalho. */
+  private readonly lfsTracked = resource({
+    params: () => {
+      const repo = this.openRepoId();
+      const path = this.target()?.path;
+      return repo !== undefined && path ? { repo, path } : undefined;
+    },
+    loader: ({ params }) => this.ipc.call('lfs_file', params),
+  });
+  protected readonly isLfs = computed(() => this.lfsTracked.hasValue() && this.lfsTracked.value());
+  protected readonly lfsActions = computed(() =>
+    lfsActions(this.lfsSupport.installed(), this.isLfs()),
+  );
+  protected readonly lfsMenu = signal(false);
+
+  protected toggleLfsMenu(event: Event): void {
+    event.stopPropagation();
+    this.lfsMenu.update((v) => !v);
+  }
+
+  protected lfsLabel(action: LfsAction): string {
+    return action === 'pull' ? 'Baixar arquivos LFS' : 'Rastrear com LFS';
+  }
+
+  protected async lfs(action: LfsAction): Promise<void> {
+    this.lfsMenu.set(false);
+    const repo = this.openRepoId();
+    const path = this.target()?.path;
+    if (repo === undefined || !path) return;
+    if (action === 'pull') {
+      await this.store.run(() => this.ipc.call('lfs_pull', { repo }));
+      return;
+    }
+    const pattern = await this.dialogs.prompt(
+      'Rastrear com LFS',
+      { label: 'Padrão (como no .gitattributes)', value: suggestLfsPattern(path) },
+      'Rastrear',
+    );
+    if (!pattern) return;
+    await this.store.run(() => this.ipc.call('lfs_track', { repo, pattern }));
+    this.lfsTracked.reload();
+  }
 
   protected readonly counts = computed(() => {
     const v = this.view();

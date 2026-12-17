@@ -1,3 +1,30 @@
+<ng-template #lfsBar>
+  @if (isLfs()) {
+    <span class="lfs-badge" title="Arquivo rastreado pelo Git LFS">LFS</span>
+  }
+  @if (lfsActions().length) {
+    <span class="lfs-actions">
+      <button
+        type="button"
+        class="small ghost"
+        aria-label="Ações do LFS"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="lfsMenu()"
+        (click)="toggleLfsMenu($event)"
+      >
+        ⋯
+      </button>
+      @if (lfsMenu()) {
+        <div class="menu" role="menu">
+          @for (a of lfsActions(); track a) {
+            <button type="button" role="menuitem" (click)="lfs(a)">{{ lfsLabel(a) }}</button>
+          }
+        </div>
+      }
+    </span>
+  }
+</ng-template>
+
 <div class="bar">
   <div class="tabs" role="tablist" aria-label="Visualização do arquivo">
     @for (t of tabs; track t.id) {
@@ -46,6 +73,7 @@
     <span class="note">{{
       t.commit ? 'no commit ' + t.commit.slice(0, 7) : 'na árvore de trabalho'
     }}</span>
+    <ng-container [ngTemplateOutlet]="lfsBar" />
   </div>
   <div class="body">
     @switch (tab()) {
@@ -80,6 +108,7 @@
     @if (v.note) {
       <span class="note">{{ v.note }}</span>
     }
+    <ng-container [ngTemplateOutlet]="lfsBar" />
   </div>
   <div class="body">
     <app-diff-view [diff]="v.diff" [mode]="v.mode" [split]="split()" (hunk)="onHunk($event)" />
