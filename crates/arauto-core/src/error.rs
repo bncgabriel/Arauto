@@ -24,6 +24,8 @@ pub enum ErrorCode {
     /// O host do remoto não é de um provedor que o Arauto conheça.
     UnsupportedProvider,
     Internal,
+    /// Uma pré-condição impede a operação (árvore suja, operação em andamento…).
+    Blocked,
 }
 
 /// Erro que atravessa o IPC: código, mensagem legível e, quando houver, a ação sugerida.

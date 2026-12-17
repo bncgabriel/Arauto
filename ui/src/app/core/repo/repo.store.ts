@@ -42,7 +42,8 @@ export type RepoView =
   | 'pipelines'
   | 'work'
   | 'conflicts'
-  | 'rebase';
+  | 'rebase'
+  | 'purge';
 
 /** Arquivo selecionado no painel de alterações. */
 export interface SelectedChange {
@@ -107,6 +108,15 @@ export class RepoStore {
   startRebase(onto?: string): void {
     this.rebaseOnto.set(onto);
     this.view.set('rebase');
+  }
+
+  /** Caminho já preenchido no assistente de remoção do histórico. */
+  readonly purgePath = signal<string | undefined>(undefined);
+
+  /** Abre o assistente que remove um arquivo de todo o histórico. */
+  startPurge(path?: string): void {
+    this.purgePath.set(path);
+    this.view.set('purge');
   }
 
   /** Abre a tela de conflitos (no arquivo pedido, se houver). */

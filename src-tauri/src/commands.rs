@@ -20,6 +20,7 @@ use arauto_git::diff::{self, CommitStat, FileDiff, HunkAction};
 use arauto_git::history::{self, Blame, FileCommit};
 use arauto_git::lfs;
 use arauto_git::ops::{self, ResetMode, StashAction};
+use arauto_git::purge::{self, PurgeBackup, PurgeCleanup, PurgeOutcome, PurgePreview};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
 use arauto_git::submodule::{self, Submodule};
@@ -157,6 +158,13 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         paths_missing,
         forge_capabilities,
         askpass_reply,
+        history_purge_preview,
+        history_purge,
+        history_purge_backups,
+        history_purge_undo,
+        history_purge_cleanup,
+        history_purge_push,
+        history_purge_untrack,
     ]
 }
 
@@ -1832,3 +1840,133 @@ async fn paths_missing(paths: Vec<String>) -> Result<Vec<String>> {
     .await
     .map_err(internal)
 }
+
+// --- Remover arquivo do histórico ---
+
+/// Prévia da reescrita: só leitura, não muda nada.
+#[tauri::command]
+async fn history_purge_preview(
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+) -> Result<PurgePreview> {
+    let root = state.session(repo)?.path().to_owned();
+    purge::preview(&state.git()?, &root, &path).await
+}
+
+#[tauri::command]
+async fn history_purge_backups(state: State<'_, AppState>, repo: u32) -> Result<Vec<PurgeBackup>> {
+    let root = state.session(repo)?.path().to_owned();
+    purge::backups(&state.git()?, &root).await
+}
+
+/// Roda `f` como escrita da fila (as pré-condições são conferidas dentro do
+/// job, depois de qualquer push que estivesse na frente). As refs mudam por
+/// fora do `snapshot` do desfazer, então o histórico de desfazer do
+/// repositório é descartado, com sucesso ou não.
+async fn rewrite_job<T, F, Fut>(
+    app: &AppHandle,
+    state: &AppState,
+    repo: u32,
+    label: &str,
+    f: F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(GitCli, PathBuf, JobContext) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T>> + Send + 'static,
+{
+    let path = state.session(repo)?.path().to_owned();
+    let git = state.git()?;
+    let (_, handle) = state
+        .jobs
+        .submit(path.display().to_string(), JobKind::Write, label, {
+            let path = path.clone();
+            move |ctx| async move { Ok::<_, AppError>(f(git, path, ctx).await) }
+        });
+    let result = handle.await.map_err(internal)?;
+    state.undo.lock().unwrap().remove(&path);
+    refresh_and_notify(app, state, repo).await;
+    result?
+}
+
+/// Reescreve o histórico sem o arquivo. Não envia nada ao servidor.
+#[tauri::command]
+async fn history_purge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    confirm: String,
+) -> Result<PurgeOutcome> {
+    rewrite_job(
+        &app,
+        &state,
+        repo,
+        "Remover do histórico",
+        move |git, root, ctx| async move {
+            purge::purge(&git, &root, &path, &confirm, Some(&ctx)).await
+        },
+    )
+    .await
+}
+
+/// Devolve as refs de antes da reescrita.
+#[tauri::command]
+async fn history_purge_undo(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    backup: String,
+) -> Result<()> {
+    rewrite_job(
+        &app,
+        &state,
+        repo,
+        "Desfazer remoção do histórico",
+        move |git, root, _ctx| async move { purge::undo(&git, &root, &backup).await },
+    )
+    .await
+}
+
+/// Apaga o backup e os objetos antigos (sem volta).
+#[tauri::command]
+async fn history_purge_cleanup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    backup: String,
+) -> Result<PurgeCleanup> {
+    rewrite_job(
+        &app,
+        &state,
+        repo,
+        "Limpar objetos antigos",
+        move |git, root, ctx| async move { purge::cleanup(&git, &root, &backup, Some(&ctx)).await },
+    )
+    .await
+}
+
+/// Envia uma branch reescrita com `--force-with-lease`, só por ação explícita.
+#[tauri::command]
+async fn history_purge_push(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: u32,
+    branch: String,
+    remote: String,
+) -> Result<()> {
+    rewrite_job(
+        &app,
+        &state,
+        repo,
+        "Enviar branch reescrita",
+        move |git, root, ctx| async move {
+            purge::push_branch(&git, &root, &remote, &branch, &ctx).await
+        },
+    )
+    .await
+}
+
+write_cmd!(history_purge_untrack, "Parar de rastrear", (path: String),
+    |git, root| purge::untrack(&git, &root, &path));
