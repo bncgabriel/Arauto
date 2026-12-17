@@ -1,0 +1,58 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--row-border);
+  font-size: 12px;
+}
+
+.path {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  color: var(--text-faint);
+}
+
+.state.dirty {
+  color: var(--warning);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.error {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  white-space: pre-line;
+}
+
+.hint {
+  margin: 0;
+  padding: 16px;
+  color: var(--text-muted);
+}
+
+.host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}

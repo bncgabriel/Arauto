@@ -21,6 +21,7 @@ use arauto_git::ops::{self, ResetMode, StashAction};
 use arauto_git::refs::{self, CommitDetails, PendingOp, RefInfo, StashInfo};
 use arauto_git::status::{self, WorkingStatus};
 use arauto_git::undo::{self, UndoHistory, UndoState};
+use arauto_git::worktree_file;
 use arauto_repo::RepoSession;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -78,6 +79,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::network::cert_remove,
         crate::network::network_test,
         conflict_file,
+        read_worktree_file,
+        write_worktree_file,
         rebase_plan,
         rebase_interactive,
         resolve_conflict,
@@ -521,6 +524,42 @@ async fn commit_settings(state: State<'_, AppState>, repo: u32) -> Result<ops::C
 async fn conflict_file(state: State<'_, AppState>, repo: u32, path: String) -> Result<String> {
     let root = state.session(repo)?.path().to_owned();
     ops::read_conflicted(&state.git()?, &root, &path).await
+}
+
+/// Texto de um arquivo da árvore de trabalho, para o editor.
+#[tauri::command]
+async fn read_worktree_file(state: State<'_, AppState>, repo: u32, path: String) -> Result<String> {
+    let root = state.session(repo)?.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || worktree_file::read_worktree_file(&root, &path))
+        .await
+        .map_err(internal)?
+}
+
+/// Grava o texto de um arquivo da árvore de trabalho. Entra na fila de
+/// escritas (não grava no meio de um checkout), mas não recalcula o grafo: o
+/// observador de arquivos avisa a interface.
+#[tauri::command]
+async fn write_worktree_file(
+    state: State<'_, AppState>,
+    repo: u32,
+    path: String,
+    contents: String,
+) -> Result<()> {
+    let root = state.session(repo)?.path().to_owned();
+    let key = root.display().to_string();
+    let (_, handle) = state.jobs.submit(
+        key,
+        JobKind::Write,
+        "Salvar arquivo",
+        move |_ctx| async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                worktree_file::write_worktree_file(&root, &path, &contents)
+            })
+            .await
+            .map_err(internal)?
+        },
+    );
+    handle.await.map_err(internal)?
 }
 
 /// Commits que entram num rebase sobre `onto`.

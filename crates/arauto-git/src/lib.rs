@@ -12,6 +12,7 @@ pub mod refs;
 pub mod status;
 pub mod undo;
 pub mod version;
+pub mod worktree_file;
 
 pub use cli::{GitCli, GitOutput, RunOpts};
 pub use read::{History, RefTip, open_repo};
