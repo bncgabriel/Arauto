@@ -5,6 +5,7 @@ import {
   effect,
   inject,
   output,
+  resource,
   signal,
   untracked,
 } from '@angular/core';
@@ -23,6 +24,13 @@ import { DialogService } from '../../core/ui/dialog.service';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
 import { RemoteConflicts } from './remote-conflicts';
 import { branchInUse, defaultWorktreePath, inUseMessage, worktreeLabel } from './worktrees';
+import {
+  submoduleActions,
+  submoduleLabel,
+  submodulePath,
+  type SubmoduleAction,
+} from './submodules';
+import type { Submodule } from '../../core/ipc/bindings/Submodule';
 
 @Component({
   selector: 'app-sidebar',
@@ -163,6 +171,29 @@ export class Sidebar {
     await this.store.run(() => this.ipc.call('worktree_prune', { repo: id }));
     await this.loadWorktrees();
   }
+
+  protected readonly submoduleLabel = submoduleLabel;
+  protected readonly submoduleActions = submoduleActions;
+
+  /** Submódulos do repositório; recarrega quando o status muda e depois de atualizar. */
+  private readonly repoId = computed(() => this.store.repo()?.id);
+  protected readonly submodules = resource({
+    params: () => {
+      const repo = this.repoId();
+      return repo === undefined ? undefined : { repo };
+    },
+    loader: ({ params }) => this.ipc.call('submodules', params),
+  });
+  private readonly reloadOnStatus = effect(() => {
+    // `reload` mantém a lista na tela enquanto recarrega (trocar os parâmetros a esvaziaria).
+    this.store.status();
+    untracked(() => {
+      if (this.repoId() !== undefined) this.submodules.reload();
+    });
+  });
+  protected readonly submoduleList = computed<Submodule[]>(() =>
+    this.submodules.hasValue() ? this.submodules.value() : [],
+  );
 
   /** Ref (nome completo) com o menu de ações aberto. */
   protected readonly menu = signal<string | undefined>(undefined);
@@ -350,5 +381,27 @@ export class Sidebar {
   protected showAll(): void {
     this.menu.set(undefined);
     void this.store.showAllBranches();
+  }
+
+  protected async submodule(s: Submodule, action: SubmoduleAction): Promise<void> {
+    this.menu.set(undefined);
+    if (action === 'open') {
+      const root = this.store.repo()?.path;
+      if (root) await this.store.open(submodulePath(root, s.path));
+      return;
+    }
+    await this.store.run(() =>
+      this.ipc.call('submodule_update', {
+        repo: this.id(),
+        paths: [s.path],
+        init: action === 'init-update',
+      }),
+    );
+    // A inicialização não muda o status do repositório: recarrega a lista aqui.
+    this.submodules.reload();
+  }
+
+  protected submoduleActionLabel(action: SubmoduleAction): string {
+    return { open: 'Abrir', update: 'Atualizar', 'init-update': 'Inicializar e atualizar' }[action];
   }
 }

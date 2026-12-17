@@ -50,6 +50,7 @@ import type { RepoSummary } from './bindings/RepoSummary';
 import type { ResetMode } from './bindings/ResetMode';
 import type { SearchHit } from './bindings/SearchHit';
 import type { StashAction } from './bindings/StashAction';
+import type { Submodule } from './bindings/Submodule';
 import type { UndoState } from './bindings/UndoState';
 import type { Worktree } from './bindings/Worktree';
 
@@ -206,6 +207,11 @@ interface Commands {
   push_tag: { args: R & { remote: string; name: string }; result: void };
   fetch: { args: R & { prune?: boolean }; result: void };
   pull: { args: R; result: void };
+  submodules: { args: R; result: Submodule[] };
+  submodule_update: { args: R & { paths: string[]; init: boolean }; result: void };
+  lfs_file: { args: R & { path: string }; result: boolean };
+  lfs_pull: { args: R; result: void };
+  lfs_track: { args: R & { pattern: string }; result: void };
   push: { args: R & { forceWithLease: boolean }; result: void };
   paths_missing: { args: { paths: string[] }; result: string[] };
   askpass_reply: { args: { id: number; answer: string | null }; result: boolean };
