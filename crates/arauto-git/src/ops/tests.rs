@@ -960,7 +960,20 @@ async fn merge_preview_is_unknown_before_git_2_38() {
     )
     .unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let old = GitCli::with_program(&fake).await.unwrap();
+    // Executar o script logo depois de escrevê-lo pode dar "Text file busy"
+    // quando outro teste faz `fork` nesse intervalo; tenta de novo.
+    let mut old = None;
+    for _ in 0..50 {
+        if let Ok(git) = GitCli::with_program(&fake).await {
+            old = Some(git);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let old = match old {
+        Some(git) => git,
+        None => GitCli::with_program(&fake).await.unwrap(),
+    };
     assert_eq!(old.version().minor, 37);
     create_branch(&real, &p, "outra", "HEAD", false)
         .await
