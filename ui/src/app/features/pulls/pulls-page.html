@@ -350,6 +350,21 @@
         >
           {{ mergeLabel[method()] }}
         </button>
+        @if (autoMerge(); as am) {
+          @if (am.show) {
+            @if (am.on) {
+              <span class="small success">{{ am.text }}</span>
+            }
+            <button
+              type="button"
+              [disabled]="store.busy()"
+              title="O GitHub faz o merge sozinho quando os checks passarem"
+              (click)="toggleAutoMerge()"
+            >
+              {{ am.on ? 'Desligar o merge automático' : 'Ligar o merge automático' }}
+            </button>
+          }
+        }
       }
       <div class="pair">
         @if (!isMine() && d.pr.state === 'open') {

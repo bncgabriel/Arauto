@@ -134,6 +134,19 @@ pub struct PullRequest {
     pub updated_at: String,
     /// Pessoas a quem a revisão foi pedida e ainda não revisaram.
     pub requested_reviewers: Vec<String>,
+    /// Merge automático ligado: acontece sozinho quando os checks passarem.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_merge: Option<AutoMerge>,
+}
+
+/// Merge automático ligado num PR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct AutoMerge {
+    /// Login de quem ligou (vazio se a conta foi apagada).
+    pub enabled_by: String,
+    pub method: MergeMethod,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

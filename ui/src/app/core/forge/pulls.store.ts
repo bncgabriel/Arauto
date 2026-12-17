@@ -91,6 +91,15 @@ export class PullsStore {
       this.ipc.call('forge_pull', { repo: params.repo, number: params.number }),
   });
 
+  /** O que o provedor do repositório sabe fazer (merge automático, etc.). */
+  readonly capabilities = resource({
+    params: () => {
+      const repo = this.store.repo();
+      return repo && this.ready() && this.store.view() === 'pulls' ? { repo: repo.id } : undefined;
+    },
+    loader: ({ params }) => this.ipc.call('forge_capabilities', { repo: params.repo }),
+  });
+
   reload(): void {
     this.version.update((v) => v + 1);
   }
@@ -123,6 +132,16 @@ export class PullsStore {
         deleteBranch: deleteBranch && pr.same_repo ? pr.head : null,
       }),
     );
+  }
+
+  /** Liga o merge automático com `method`, ou desliga com `null`. */
+  async setAutoMerge(pr: PullRequest, method: MergeMethod | null): Promise<boolean> {
+    const ok = await this.act((repo) =>
+      this.ipc.call('forge_pull_auto_merge', { repo, number: pr.number, method }),
+    );
+    // Se falhou (ex.: já estava no estado pedido), mostra o estado real.
+    if (!ok) this.reload();
+    return ok;
   }
 
   /**

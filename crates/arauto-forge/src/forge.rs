@@ -88,6 +88,21 @@ pub trait Forge: Send + Sync {
         delete_branch: Option<&str>,
     ) -> Result<(), AppError>;
 
+    /// Liga (`Some`) ou desliga (`None`) o merge automático de um PR. Provedor
+    /// sem o recurso devolve erro (ver `Capabilities::auto_merge`).
+    async fn set_auto_merge(
+        &self,
+        _owner: &str,
+        _repo: &str,
+        _number: u32,
+        _method: Option<MergeMethod>,
+    ) -> Result<(), AppError> {
+        Err(AppError::new(
+            ErrorCode::Forge,
+            "Este provedor ainda não tem merge automático",
+        ))
+    }
+
     // Pipelines (Actions no GitHub).
     async fn runs(&self, owner: &str, repo: &str) -> Result<Vec<PipelineRun>, AppError>;
     async fn run_jobs(
@@ -262,6 +277,15 @@ impl Forge for GitHub {
         delete_branch: Option<&str>,
     ) -> Result<(), AppError> {
         GitHub::merge(self, owner, repo, number, method, delete_branch).await
+    }
+    async fn set_auto_merge(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u32,
+        method: Option<MergeMethod>,
+    ) -> Result<(), AppError> {
+        GitHub::set_auto_merge(self, owner, repo, number, method).await
     }
     async fn runs(&self, owner: &str, repo: &str) -> Result<Vec<PipelineRun>, AppError> {
         GitHub::runs(self, owner, repo).await

@@ -18,6 +18,7 @@ import { RepoStore } from '../../core/repo/repo.store';
 import { relativeDay } from '../../core/ui/format';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
 import { DiffView } from '../diff/diff-view';
+import { autoMergeView } from './auto-merge';
 
 const REVIEW_LABEL: Record<string, string> = {
   APPROVED: 'aprovou',
@@ -108,6 +109,10 @@ export class PullsPage {
     );
   });
 
+  protected readonly autoMerge = computed(() =>
+    autoMergeView(this.pulls.detail.value(), this.pulls.capabilities.value()?.auto_merge ?? false),
+  );
+
   protected readonly isMine = computed(
     () => this.pulls.detail.value()?.pr.author === this.store.account()?.login,
   );
@@ -179,6 +184,12 @@ export class PullsPage {
   protected approve(): void {
     const pr = this.pulls.current();
     if (pr) void this.pulls.review(pr.number, 'approve', this.comment().trim());
+  }
+
+  protected toggleAutoMerge(): void {
+    const pr = this.pulls.detail.value()?.pr;
+    if (!pr) return;
+    void this.pulls.setAutoMerge(pr, this.autoMerge().on ? null : this.method());
   }
 
   protected merge(): void {

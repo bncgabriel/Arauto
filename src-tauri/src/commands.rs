@@ -152,6 +152,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         forge_pull_comment,
         forge_pull_review,
         forge_pull_merge,
+        forge_pull_auto_merge,
         forge_runs,
         forge_run_jobs,
         forge_job_log,
@@ -1281,6 +1282,17 @@ mod tests {
         assert_eq!(o.labels.len(), 1);
     }
 
+    #[tokio::test]
+    async fn auto_merge_default_is_an_error_for_providers_without_it() {
+        let forge: Box<dyn Forge> = Box::new(FakeForge { people: Ok(vec![]) });
+        let err = forge
+            .set_auto_merge("octo", "app", 1, Some(MergeMethod::Squash))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forge);
+        assert!(err.message.contains("merge automático"));
+    }
+
     #[test]
     fn forge_capabilities_follow_the_provider() {
         let caps = provider_capabilities("github.com", None).unwrap();
@@ -1989,6 +2001,18 @@ async fn forge_pull_merge(
     let (gh, f, _) = repo_client(&state, repo).await?;
     gh.merge(&f.owner, &f.name, number, method, delete_branch.as_deref())
         .await
+}
+
+/// Liga (`method`) ou desliga (`null`) o merge automático do pull request.
+#[tauri::command]
+async fn forge_pull_auto_merge(
+    state: State<'_, AppState>,
+    repo: u32,
+    number: u32,
+    method: Option<MergeMethod>,
+) -> Result<()> {
+    let (gh, f, _) = repo_client(&state, repo).await?;
+    gh.set_auto_merge(&f.owner, &f.name, number, method).await
 }
 
 /// Execuções do GitHub Actions do repositório aberto.
