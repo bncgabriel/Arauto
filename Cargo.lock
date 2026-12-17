@@ -104,6 +104,7 @@ name = "arauto-forge"
 version = "0.1.0"
 dependencies = [
  "arauto-core",
+ "async-trait",
  "reqwest",
  "serde",
  "serde_json",

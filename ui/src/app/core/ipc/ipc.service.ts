@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AccountRepo } from './bindings/AccountRepo';
 import type { AppError } from './bindings/AppError';
 import type { AppInfo } from './bindings/AppInfo';
+import type { Capabilities } from './bindings/Capabilities';
 import type { CommitIdentity } from './bindings/CommitIdentity';
 import type { CommitSettings } from './bindings/CommitSettings';
 import type { ConfigEntry } from './bindings/ConfigEntry';
@@ -170,6 +171,7 @@ interface Commands {
     result: void;
   };
   forge_my_work: { args: { host: string }; result: MyWork };
+  forge_capabilities: { args: R; result: Capabilities };
   fetch_pull: { args: R & { remote: string; number: number }; result: void };
   merge_into: {
     args: R & { target: string; source: string; noFf: boolean; push: boolean };

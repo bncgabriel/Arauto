@@ -3,6 +3,60 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Provedor de hospedagem de um repositório.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Provider {
+    GitHub,
+    GitLab,
+}
+
+impl Provider {
+    /// Provedor de um host. Só github.com por enquanto; GHES, GHE.com e GitLab
+    /// entram com os adaptadores deles.
+    pub fn from_host(host: &str) -> Option<Self> {
+        (host == "github.com").then_some(Self::GitHub)
+    }
+
+    /// O que o provedor sabe fazer, sem precisar de um cliente conectado.
+    pub fn capabilities(self) -> Capabilities {
+        match self {
+            Self::GitHub => Capabilities {
+                draft: true,
+                auto_merge: true,
+                merge_after: false,
+                reviewers_teams: true,
+                device_flow: true,
+            },
+            // Sem adaptador ainda (S19 a S21); nada é prometido à interface.
+            Self::GitLab => Capabilities {
+                draft: false,
+                auto_merge: false,
+                merge_after: false,
+                reviewers_teams: false,
+                device_flow: false,
+            },
+        }
+    }
+}
+
+/// O que o provedor sabe fazer, para a interface esconder o que não existe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct Capabilities {
+    /// Pull request em rascunho.
+    pub draft: bool,
+    /// Merge automático quando as verificações passam.
+    pub auto_merge: bool,
+    /// Merge agendado para depois que o pipeline termina.
+    pub merge_after: bool,
+    /// Pedir revisão a times, não só a pessoas.
+    pub reviewers_teams: bool,
+    /// Login pelo navegador com código.
+    pub device_flow: bool,
+}
+
 /// Repositório no provedor, detectado a partir de um remoto.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
