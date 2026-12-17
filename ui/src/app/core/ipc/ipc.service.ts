@@ -95,6 +95,7 @@ interface Commands {
   graph_index_of: { args: R & { id: string }; result: number | null };
   repo_status: { args: R; result: RepoStatus };
   file_diff: { args: R & { path: string; staged: boolean; untracked: boolean }; result: FileDiff };
+  file_blob: { args: R & { rev: string; path: string }; result: ArrayBuffer };
   commit_diff: { args: R & { commit: string }; result: FileDiff[] };
   commit_stats: { args: R & { ids: string[] }; result: CommitStat[] };
   commit_details: { args: R & { commit: string }; result: CommitDetails };

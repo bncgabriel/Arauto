@@ -1,0 +1,87 @@
+@if (isLoading() && !before()) {
+  <p class="note">Carregando imagem…</p>
+} @else if (status(); as s) {
+  <div class="info">
+    <strong class="status">{{ s }}</strong>
+    @if (before()?.url) {
+      <span>antes: {{ dimensions().before }} · {{ sizes().before }}</span>
+    }
+    @if (after()?.url) {
+      <span>depois: {{ dimensions().after }} · {{ sizes().after }}</span>
+    }
+    @if (both() && sizes().change) {
+      <span class="muted">{{ sizes().change }}</span>
+    }
+    <span class="spacer"></span>
+    @if (both()) {
+      <div class="segmented" role="group" aria-label="Modo da imagem">
+        <button
+          type="button"
+          [class.on]="mode() === 'side'"
+          [attr.aria-pressed]="mode() === 'side'"
+          (click)="mode.set('side')"
+        >
+          Lado a lado
+        </button>
+        <button
+          type="button"
+          [class.on]="mode() === 'overlay'"
+          [attr.aria-pressed]="mode() === 'overlay'"
+          (click)="mode.set('overlay')"
+        >
+          Sobreposição
+        </button>
+      </div>
+    }
+  </div>
+
+  @if (both() && mode() === 'overlay' && before()?.url && after()?.url) {
+    <div class="overlay">
+      <div class="stack">
+        <img class="img base" [src]="before()!.url" alt="Antes" (load)="onLoad('before', $event)" />
+        <img
+          class="img top"
+          [style.clip-path]="clip()"
+          [src]="after()!.url"
+          alt="Depois"
+          (load)="onLoad('after', $event)"
+        />
+      </div>
+      <label class="slider">
+        Antes
+        <input
+          type="range"
+          min="0"
+          max="100"
+          [value]="split()"
+          aria-label="Posição da divisão entre antes e depois"
+          (input)="onSlide($event)"
+        />
+        Depois
+      </label>
+    </div>
+  } @else {
+    <div class="pair">
+      @for (side of ['before', 'after']; track side) {
+        @let item = side === 'before' ? before() : after();
+        @if (item?.url || item?.warning) {
+          <figure>
+            <figcaption>{{ side === 'before' ? 'Antes' : 'Depois' }}</figcaption>
+            @if (item?.url) {
+              <img
+                class="img"
+                [src]="item!.url"
+                [alt]="side === 'before' ? 'Antes' : 'Depois'"
+                (load)="onLoad(side === 'before' ? 'before' : 'after', $event)"
+              />
+            } @else {
+              <p class="warning">{{ item?.warning }}</p>
+            }
+          </figure>
+        }
+      }
+    </div>
+  }
+} @else {
+  <p class="note">Nenhuma versão da imagem para mostrar.</p>
+}

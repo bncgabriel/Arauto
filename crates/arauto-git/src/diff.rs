@@ -476,6 +476,123 @@ pub async fn commit_diff(
     Ok(parse(&String::from_utf8_lossy(&out.stdout)))
 }
 
+/// Maior imagem (por lado) que a interface carrega.
+pub const MAX_BLOB_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Bytes de `path` na revisão `rev` (ver o contrato em `docs/specs/S10-diff-imagens.md`).
+pub async fn file_blob(
+    git: &GitCli,
+    repo: &Path,
+    rev: &str,
+    path: &str,
+) -> Result<Vec<u8>, AppError> {
+    file_blob_limited(git, repo, rev, path, MAX_BLOB_BYTES).await
+}
+
+async fn file_blob_limited(
+    git: &GitCli,
+    repo: &Path,
+    rev: &str,
+    path: &str,
+    max: u64,
+) -> Result<Vec<u8>, AppError> {
+    let bad_path = || AppError::new(ErrorCode::Internal, "caminho inválido");
+    let bad_rev = || AppError::new(ErrorCode::Internal, "revisão inválida");
+    let too_big = || {
+        AppError::new(
+            ErrorCode::Io,
+            "arquivo maior que 20 MB: não é exibido como imagem",
+        )
+    };
+    if path.is_empty()
+        || path.contains(['\0', '\n'])
+        || !Path::new(path)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(bad_path());
+    }
+    if rev.is_empty() {
+        return work_tree_blob(repo, path, max).await;
+    }
+    let base = rev.strip_suffix('^').unwrap_or(rev);
+    let valid = rev == ":0"
+        || base == "HEAD"
+        || ((4..=64).contains(&base.len()) && base.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !valid {
+        return Err(bad_rev());
+    }
+    let spec = if rev == ":0" {
+        format!(":0:{path}")
+    } else {
+        format!("{rev}:{path}")
+    };
+    let line = git
+        .run(
+            repo,
+            &["cat-file", "--batch-check"],
+            RunOpts {
+                stdin: Some(format!("{spec}\n").as_bytes()),
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?
+        .stdout_str();
+    let mut parts = line.split_whitespace();
+    let (Some(oid), Some("blob"), Some(size)) = (parts.next(), parts.next(), parts.next()) else {
+        return Ok(Vec::new());
+    };
+    if size.parse::<u64>().map_err(|_| bad_rev())? > max {
+        return Err(too_big());
+    }
+    let out = git
+        .run(
+            repo,
+            &["cat-file", "blob", oid],
+            RunOpts {
+                read_only: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(out.stdout)
+}
+
+async fn work_tree_blob(repo: &Path, path: &str, max: u64) -> Result<Vec<u8>, AppError> {
+    let (repo, path) = (repo.to_owned(), path.to_owned());
+    tokio::task::spawn_blocking(move || work_tree_blob_sync(&repo, &path, max))
+        .await
+        .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?
+}
+
+fn work_tree_blob_sync(repo: &Path, path: &str, max: u64) -> Result<Vec<u8>, AppError> {
+    let symlink = || AppError::new(ErrorCode::Io, "link simbólico não é exibido como imagem");
+    let file = repo.join(path);
+    let meta = match std::fs::symlink_metadata(&file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(symlink());
+    }
+    if !meta.is_file() {
+        return Ok(Vec::new());
+    }
+    let (real, root) = (std::fs::canonicalize(&file)?, std::fs::canonicalize(repo)?);
+    if !real.starts_with(&root) {
+        return Err(symlink());
+    }
+    if meta.len() > max {
+        return Err(AppError::new(
+            ErrorCode::Io,
+            "arquivo maior que 20 MB: não é exibido como imagem",
+        ));
+    }
+    Ok(std::fs::read(real)?)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -902,5 +1019,227 @@ Binary files a/img.png and b/img.png differ
         assert_eq!(files[0].path, "f.txt");
         assert_eq!(files[0].hunks[0].lines.len(), 20);
         assert!(commit_diff(&git, p, "HEAD; rm -rf /").await.is_err());
+    }
+
+    // --- file_blob ---
+
+    /// PNG falso, mas binário de verdade (assinatura + NUL), distinto por `tag`.
+    fn png(tag: &str) -> Vec<u8> {
+        let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        v.extend_from_slice(tag.as_bytes());
+        v.extend_from_slice(&[0, 1, 2, 255]);
+        v
+    }
+
+    const IMG: &str = "img/foto antiga ç.png";
+
+    /// Repositório com `IMG` em quatro versões: A (commit 1), B (commit 2, HEAD),
+    /// C no índice e D na árvore de trabalho.
+    async fn image_repo(format: &str) -> (tempfile::TempDir, GitCli) {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path();
+        git.write(
+            p,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ],
+        )
+        .await
+        .unwrap();
+        for (k, v) in [
+            ("user.name", "T"),
+            ("user.email", "t@e"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git.write(p, &["config", k, v]).await.unwrap();
+        }
+        std::fs::create_dir_all(p.join("img")).unwrap();
+        for (tag, msg) in [("A", "um"), ("B", "dois")] {
+            std::fs::write(p.join(IMG), png(tag)).unwrap();
+            git.write(p, &["add", "."]).await.unwrap();
+            git.write(p, &["commit", "-q", "-m", msg]).await.unwrap();
+        }
+        std::fs::write(p.join(IMG), png("C")).unwrap();
+        git.write(p, &["add", "."]).await.unwrap();
+        std::fs::write(p.join(IMG), png("D")).unwrap();
+        (dir, git)
+    }
+
+    async fn rev_of(git: &GitCli, p: &Path, r: &str) -> String {
+        git.read(p, &["rev-parse", r])
+            .await
+            .unwrap()
+            .stdout_str()
+            .trim()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn file_blob_reads_commit_index_and_worktree() {
+        for format in ["sha1", "sha256"] {
+            let (dir, git) = image_repo(format).await;
+            let p = dir.path();
+            let head = rev_of(&git, p, "HEAD").await;
+            let first = rev_of(&git, p, "HEAD~1").await;
+            let read = |r: String| {
+                let git = git.clone();
+                async move { file_blob(&git, p, &r, IMG).await.unwrap() }
+            };
+            assert_eq!(read(head.clone()).await, png("B"), "{format}: commit");
+            assert_eq!(read("HEAD".into()).await, png("B"), "{format}: HEAD");
+            assert_eq!(read(format!("{head}^")).await, png("A"), "{format}: pai");
+            assert_eq!(read(first).await, png("A"), "{format}: primeiro commit");
+            assert_eq!(read(":0".into()).await, png("C"), "{format}: índice");
+            assert_eq!(read(String::new()).await, png("D"), "{format}: árvore");
+        }
+    }
+
+    #[tokio::test]
+    async fn file_blob_is_empty_when_the_side_does_not_exist() {
+        let (dir, git) = image_repo("sha1").await;
+        let p = dir.path();
+        let first = rev_of(&git, p, "HEAD~1").await;
+        // Commit raiz não tem pai.
+        let root_parent = format!("{first}^");
+        assert!(
+            file_blob(&git, p, &root_parent, IMG)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Caminho que não existe nessa revisão, no índice e na árvore.
+        for r in ["HEAD", ":0", ""] {
+            let blob = file_blob(&git, p, r, "img/nao-existe.png").await.unwrap();
+            assert!(blob.is_empty(), "{r:?}");
+        }
+        // Pasta não é blob.
+        assert!(file_blob(&git, p, "HEAD", "img").await.unwrap().is_empty());
+        assert!(file_blob(&git, p, "", "img").await.unwrap().is_empty());
+        // Arquivo removido da árvore de trabalho.
+        std::fs::remove_file(p.join(IMG)).unwrap();
+        assert!(file_blob(&git, p, "", IMG).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn file_blob_refuses_odd_revs_and_paths() {
+        let (dir, git) = image_repo("sha1").await;
+        let p = dir.path();
+        for r in [
+            "HEAD; rm -rf /",
+            "--help",
+            "main",
+            "-x",
+            "HEAD:",
+            "zzzz",
+            "abc",
+            ":1",
+        ] {
+            let err = file_blob(&git, p, r, IMG).await.unwrap_err();
+            assert!(
+                err.message.contains("revisão inválida"),
+                "rev {r:?}: {}",
+                err.message
+            );
+        }
+        for path in [
+            "",
+            ".",
+            "../x.png",
+            "img/../../x.png",
+            "/etc/passwd",
+            "./img/a.png",
+            "a\nb",
+            "a\0b",
+        ] {
+            for r in ["HEAD", ""] {
+                let err = file_blob(&git, p, r, path).await.unwrap_err();
+                assert!(
+                    err.message.contains("caminho inválido"),
+                    "{path:?}: {}",
+                    err.message
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_blob_refuses_symlinks_out_of_the_worktree() {
+        let (dir, git) = image_repo("sha1").await;
+        let p = dir.path();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("segredo.png"), png("S")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("segredo.png"), p.join("link.png")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), p.join("pasta-link")).unwrap();
+        for path in ["link.png", "pasta-link/segredo.png"] {
+            let err = file_blob(&git, p, "", path).await.unwrap_err();
+            assert!(
+                err.message.contains("link simbólico"),
+                "{path}: {}",
+                err.message
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn file_blob_enforces_the_size_limit_before_reading() {
+        let (dir, git) = image_repo("sha1").await;
+        let p = dir.path();
+        // Commit, índice e árvore: no limite passa, 1 byte abaixo não.
+        let size = png("B").len() as u64;
+        for r in ["HEAD", ":0", ""] {
+            assert!(
+                file_blob_limited(&git, p, r, IMG, size).await.is_ok(),
+                "{r:?} no limite"
+            );
+            let err = file_blob_limited(&git, p, r, IMG, size - 1)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::Io, "{r:?}");
+            assert!(err.message.contains("20 MB"), "{}", err.message);
+        }
+        // Limite real, com 20 MiB e depois 20 MiB + 1 byte na árvore de trabalho.
+        let big = std::fs::File::create(p.join("grande.png")).unwrap();
+        big.set_len(MAX_BLOB_BYTES).unwrap();
+        let ok = file_blob(&git, p, "", "grande.png").await.unwrap();
+        assert_eq!(ok.len() as u64, MAX_BLOB_BYTES);
+        big.set_len(MAX_BLOB_BYTES + 1).unwrap();
+        let err = file_blob(&git, p, "", "grande.png").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io);
+    }
+
+    #[tokio::test]
+    async fn commit_diff_path_of_a_binary_image_is_the_real_path() {
+        let (dir, git) = image_repo("sha1").await;
+        let p = dir.path();
+        let head = rev_of(&git, p, "HEAD").await;
+        let files = commit_diff(&git, p, &head).await.unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].binary);
+        assert_eq!(files[0].path, IMG);
+        let blob = file_blob(&git, p, &head, &files[0].path).await.unwrap();
+        assert_eq!(blob, png("B"));
+    }
+
+    #[tokio::test]
+    async fn file_blob_with_unborn_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = GitCli::discover().await.unwrap();
+        let p = dir.path();
+        git.write(p, &["init", "-q", "-b", "main"]).await.unwrap();
+        std::fs::write(p.join("a.png"), png("N")).unwrap();
+        git.write(p, &["add", "."]).await.unwrap();
+        assert!(
+            file_blob(&git, p, "HEAD", "a.png")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(file_blob(&git, p, ":0", "a.png").await.unwrap(), png("N"));
     }
 }
