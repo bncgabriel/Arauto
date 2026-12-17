@@ -572,6 +572,9 @@
       <span>Fila de operações: {{ queued() ? queued() + ' em andamento' : 'vazia' }}</span>
     }
     <span class="fill"></span>
+    @if (rateLimit.message(); as m) {
+      <span class="state warn"><span class="led busy"></span>{{ m }}</span>
+    }
     @if (working(); as w) {
       @if (w.branch) {
         <span>

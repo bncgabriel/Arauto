@@ -120,6 +120,33 @@ pub fn forge_for_host(host: &str, token: &str) -> Result<Box<dyn Forge>, AppErro
     Ok(Box::new(GitHub::new(host, token)?))
 }
 
+/// Como `forge_for`, para uma conta conhecida (`login`): liga o cache HTTP
+/// por conta. Sem conta (ex.: validar um token novo) usa-se `forge_for`.
+pub fn forge_for_account(
+    remote: &RemoteRef,
+    token: &str,
+    login: &str,
+) -> Result<Box<dyn Forge>, AppError> {
+    match remote.provider() {
+        Some(Provider::GitHub) => Ok(Box::new(
+            GitHub::new(&remote.host, token)?.with_account(login),
+        )),
+        Some(Provider::GitLab) | None => Err(unsupported_provider(&remote.host)),
+    }
+}
+
+/// Como `forge_for_host`, para uma conta conhecida (`login`).
+pub fn forge_for_host_account(
+    host: &str,
+    token: &str,
+    login: &str,
+) -> Result<Box<dyn Forge>, AppError> {
+    if host == "gitlab.com" {
+        return Err(unsupported_provider(host));
+    }
+    Ok(Box::new(GitHub::new(host, token)?.with_account(login)))
+}
+
 /// Erro de host que não é de um provedor conhecido.
 pub fn unsupported_provider(host: &str) -> AppError {
     AppError::new(

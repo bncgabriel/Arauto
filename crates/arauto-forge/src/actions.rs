@@ -1,7 +1,7 @@
 //! GitHub Actions: execuções, jobs, log, cancelar e repetir.
 
 use arauto_core::{AppError, ErrorCode};
-use reqwest::{Method, StatusCode, header};
+use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 
 use crate::github::{GitHub, api_error, network};
@@ -147,14 +147,7 @@ impl GitHub {
         let path = format!("{}/actions/jobs/{job}/logs", Self::repo_path(owner, repo)?);
         // O GitHub responde com um redirecionamento para o arquivo; o reqwest
         // segue e não leva o token para outro host.
-        let resp = self
-            .http
-            .get(format!("{}{path}", self.api))
-            .bearer_auth(&self.token)
-            .header(header::ACCEPT, "application/vnd.github+json")
-            .send()
-            .await
-            .map_err(network)?;
+        let resp = self.raw(Method::GET, &path, None, None).await?;
         match resp.status() {
             s if s.is_success() => {
                 let text = resp.text().await.map_err(network)?;
@@ -194,15 +187,7 @@ impl GitHub {
 
     /// POST sem corpo cuja resposta (202/201) não interessa.
     async fn post_empty(&self, path: &str) -> Result<(), AppError> {
-        let resp = self
-            .http
-            .post(format!("{}{path}", self.api))
-            .bearer_auth(&self.token)
-            .header(header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send()
-            .await
-            .map_err(network)?;
+        let resp = self.raw(Method::POST, path, None, None).await?;
         let status = resp.status();
         if status.is_success() {
             return Ok(());

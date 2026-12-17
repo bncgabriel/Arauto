@@ -15,6 +15,7 @@ import type { PendingOp } from './core/ipc/bindings/PendingOp';
 import { IpcService } from './core/ipc/ipc.service';
 import { AccountsStore } from './core/forge/accounts.store';
 import { AvatarCache, initials } from './core/graph/avatars';
+import { RateLimitStore } from './core/forge/rate-limit.store';
 import { JobsStore } from './core/jobs/jobs.store';
 import { AutoFetch } from './core/repo/auto-fetch';
 import { TrustStore } from './core/repo/trust.store';
@@ -107,6 +108,7 @@ export class App {
   protected readonly undoLabel = undoLabel;
   private readonly ipc = inject(IpcService);
   private readonly jobs = inject(JobsStore);
+  protected readonly rateLimit = inject(RateLimitStore);
   private readonly dialogs = inject(DialogService);
   protected readonly store = inject(RepoStore);
   protected readonly avatars = inject(AvatarCache);

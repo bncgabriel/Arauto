@@ -26,6 +26,7 @@ import type { FileDiff } from './bindings/FileDiff';
 import type { HunkAction } from './bindings/HunkAction';
 import type { Issue } from './bindings/Issue';
 import type { MyWork } from './bindings/MyWork';
+import type { RateLimit } from './bindings/RateLimit';
 import type { Comparison } from './bindings/Comparison';
 import type { CreatedPull } from './bindings/CreatedPull';
 import type { MergeMethod } from './bindings/MergeMethod';
@@ -237,6 +238,7 @@ interface Commands {
 interface Events {
   'job://event': JobEvent;
   'repo://changed': RepoChanged;
+  'forge://rate-limit': RateLimit;
   'askpass://request': AskpassRequest;
   'askpass://close': number;
 }

@@ -523,6 +523,10 @@ kbd {
   gap: 6px;
 }
 
+.state.warn {
+  color: var(--warning);
+}
+
 .state.error {
   flex: 1;
   min-width: 0;

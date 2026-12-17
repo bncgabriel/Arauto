@@ -1,10 +1,12 @@
 //! Cliente da API REST do GitHub.
 
 use arauto_core::{AppError, ErrorCode};
+use arauto_store::CachedResponse;
 use reqwest::{Method, StatusCode, header};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::http_cache::{self, HttpCache, RateLimit, RateLimitSink, RetryPolicy};
 use crate::types::{
     AccountRepo, Check, Collaborator, Comparison, CreatedPull, ForgeAccount, Issue, IssueOptions,
     IssueState, Label, MergeMethod, Milestone, MyWork, NewIssue, NewPull, PrComment, PrCommit,
@@ -17,6 +19,11 @@ pub struct GitHub {
     pub(crate) api: String,
     host: String,
     pub(crate) token: String,
+    /// `host/login` em minúsculas; sem ele não há cache (só o tratamento do limite).
+    account: Option<String>,
+    cache: Option<HttpCache>,
+    sink: Option<RateLimitSink>,
+    policy: RetryPolicy,
 }
 
 impl std::fmt::Debug for GitHub {
@@ -394,12 +401,39 @@ impl GitHub {
             ));
         }
         let http = crate::net::http_client()?;
+        let shared = http_cache::shared();
         Ok(Self {
             http,
             api: api.trim_end_matches('/').to_owned(),
             host: host.to_owned(),
             token: token.to_owned(),
+            account: None,
+            cache: shared.cache,
+            sink: shared.sink,
+            policy: shared.policy,
         })
+    }
+
+    /// Diz de quem é o token (`login`): liga o cache das leituras por conta.
+    /// O token nunca entra na chave.
+    #[must_use]
+    pub fn with_account(mut self, login: &str) -> Self {
+        self.account = Some(http_cache::account_id(&self.host, login));
+        self
+    }
+
+    /// Troca o cache, o aviso de limite e a política de espera (testes).
+    #[must_use]
+    pub fn with_http_cache(
+        mut self,
+        cache: Option<HttpCache>,
+        sink: Option<RateLimitSink>,
+        policy: RetryPolicy,
+    ) -> Self {
+        self.cache = cache;
+        self.sink = sink;
+        self.policy = policy;
+        self
     }
 
     /// Conta dona do token; serve para validar o token ao conectar.
@@ -813,15 +847,8 @@ impl GitHub {
         Ok(())
     }
 
-    async fn delete(&self, path: &str) -> Result<(), AppError> {
-        let resp = self
-            .http
-            .delete(format!("{}{path}", self.api))
-            .bearer_auth(&self.token)
-            .header(header::ACCEPT, "application/vnd.github+json")
-            .send()
-            .await
-            .map_err(network)?;
+    pub(crate) async fn delete(&self, path: &str) -> Result<(), AppError> {
+        let resp = self.raw(Method::DELETE, path, None, None).await?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -837,36 +864,149 @@ impl GitHub {
         self.send::<T, ()>(method, path, None).await
     }
 
+    /// Chamada com o cache das leituras: manda o validador guardado, usa o
+    /// corpo guardado no 304 e grava o 200 que traz `ETag`/`Last-Modified`.
     pub(crate) async fn send<T: DeserializeOwned, B: Serialize + ?Sized>(
         &self,
         method: Method,
         path: &str,
         body: Option<&B>,
     ) -> Result<T, AppError> {
-        let mut req = self
-            .http
-            .request(method, format!("{}{path}", self.api))
-            .bearer_auth(&self.token)
-            .header(header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
-        if let Some(b) = body {
-            req = req.json(b);
+        let body = body
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(|e| AppError::new(ErrorCode::Forge, format!("Corpo inválido: {e}")))?;
+        let url = format!("{}{path}", self.api);
+        let key = match (&self.cache, &self.account) {
+            (Some(cache), Some(account)) if method == Method::GET => {
+                Some((cache, account.as_str(), url.as_str()))
+            }
+            _ => None,
+        };
+        let stored = match key {
+            Some((cache, account, url)) => cache.get(account, url).await,
+            None => None,
+        };
+        let resp = self
+            .raw(method.clone(), path, body.clone(), stored.as_ref())
+            .await?;
+        if resp.status() == StatusCode::NOT_MODIFIED
+            && let (Some((cache, account, url)), Some(stored)) = (key, stored)
+        {
+            if let Ok(value) = serde_json::from_slice(&stored.body) {
+                let etag = resp
+                    .headers()
+                    .get(header::ETAG)
+                    .and_then(|v| v.to_str().ok());
+                cache.touch(account, url, etag.map(str::to_owned)).await;
+                return Ok(value);
+            }
+            // Corpo guardado que o tipo não lê (versão nova do app): descarta.
+            tracing::warn!("cache http: corpo guardado ilegível; refazendo a chamada");
+            cache.remove(account, url).await;
+        } else if resp.status() == StatusCode::NOT_MODIFIED && key.is_some() {
+            // 304 sem entrada local (apagada no meio do caminho): refaz sem condicional.
+            tracing::warn!("cache http: 304 sem entrada guardada; refazendo a chamada");
+        } else {
+            return self.decode(resp, key).await;
         }
-        let resp = req.send().await.map_err(network)?;
+        let resp = self.raw(method, path, body, None).await?;
+        self.decode(resp, key).await
+    }
+
+    async fn decode<T: DeserializeOwned>(
+        &self,
+        resp: reqwest::Response,
+        key: Option<(&HttpCache, &str, &str)>,
+    ) -> Result<T, AppError> {
         let status = resp.status();
         if status.is_success() {
-            return resp.json().await.map_err(network);
+            let header_text = |name| {
+                resp.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let etag = header_text(header::ETAG);
+            let last_modified = header_text(header::LAST_MODIFIED);
+            let bytes = resp.bytes().await.map_err(network)?;
+            let value = serde_json::from_slice(&bytes).map_err(|e| {
+                AppError::new(
+                    ErrorCode::Network,
+                    format!("Resposta do GitHub ilegível: {e}"),
+                )
+            })?;
+            if let Some((cache, account, url)) = key
+                && (etag.is_some() || last_modified.is_some())
+            {
+                let stored = CachedResponse {
+                    etag,
+                    last_modified,
+                    body: bytes.to_vec(),
+                };
+                cache.put(account, url, stored).await;
+            }
+            return Ok(value);
         }
-        let rate_limited = resp
-            .headers()
-            .get("x-ratelimit-remaining")
-            .is_some_and(|v| v == "0");
         let message = resp
             .json::<ApiError>()
             .await
             .map(|e| e.message)
             .unwrap_or_default();
-        Err(api_error(status, rate_limited, &message))
+        Err(api_error(status, false, &message))
+    }
+
+    /// O único caminho das chamadas à API. Trata o limite de requisições:
+    /// leituras (`GET`) esperam e repetem, até `policy.attempts` tentativas no
+    /// total; escritas nunca repetem. Quando acaba em erro de limite, avisa o
+    /// `sink` e devolve o erro. Qualquer outra resposta volta ao chamador.
+    pub(crate) async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        validator: Option<&CachedResponse>,
+    ) -> Result<reqwest::Response, AppError> {
+        let url = format!("{}{path}", self.api);
+        let is_read = method == Method::GET;
+        let mut attempt = 1;
+        loop {
+            let mut req = self
+                .http
+                .request(method.clone(), &url)
+                .bearer_auth(&self.token)
+                .header(header::ACCEPT, "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28");
+            if let Some(v) = validator {
+                if let Some(etag) = &v.etag {
+                    req = req.header(header::IF_NONE_MATCH, etag);
+                } else if let Some(stamp) = &v.last_modified {
+                    req = req.header(header::IF_MODIFIED_SINCE, stamp);
+                }
+            }
+            if let Some(b) = &body {
+                req = req
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(b.clone());
+            }
+            let resp = req.send().await.map_err(network)?;
+            let now = http_cache::now_secs();
+            let Some(hit) = http_cache::limit_hit(resp.status(), resp.headers(), now) else {
+                return Ok(resp);
+            };
+            let wait = hit.wait.max(self.policy.backoff(attempt));
+            if is_read && attempt < self.policy.attempts && hit.wait <= self.policy.max_wait {
+                tokio::time::sleep(wait).await;
+                attempt += 1;
+                continue;
+            }
+            if let Some(sink) = &self.sink {
+                sink(RateLimit {
+                    reset_at: hit.reset_at,
+                });
+            }
+            return Err(api_error(resp.status(), true, ""));
+        }
     }
 }
 
@@ -923,7 +1063,7 @@ pub(crate) fn api_error(status: StatusCode, rate_limited: bool, message: &str) -
             ),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS if rate_limited => {
             AppError::new(ErrorCode::Forge, "Limite de requisições do GitHub atingido")
-                .with_action("Espere alguns minutos e tente de novo")
+                .with_action("Espere até o limite voltar e tente de novo")
         }
         StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
             AppError::new(ErrorCode::Auth, format!("Sem acesso no GitHub: {message}"))
