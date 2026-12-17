@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 
 import { exactTime, relativeTime } from '../ui/format';
+import type { ThemeFile } from './theme-json';
 import {
   DEFAULT_SETTINGS,
   SettingsStore,
@@ -97,5 +98,51 @@ describe('SettingsStore', () => {
     store.update({ dateStyle: 'absolute' });
     TestBed.tick();
     expect(relativeTime(t)).toBe(exactTime(t));
+  });
+});
+
+describe('temas importados', () => {
+  const mar: ThemeFile = { name: 'Mar', base: 'light', tokens: { '--surface': '#fdfbf7' } };
+
+  beforeEach(() => localStorage.clear());
+
+  it('importar aplica as cores na hora e segue a base do tema', () => {
+    const store = TestBed.inject(SettingsStore);
+    store.importTheme(mar);
+    TestBed.tick();
+    const root = document.documentElement;
+    expect(store.value().activeTheme).toBe('Mar');
+    expect(root.dataset['theme']).toBe('light');
+    expect(root.style.getPropertyValue('--surface')).toBe('#fdfbf7');
+  });
+
+  it('excluir o tema em uso limpa a seleção e as cores do documento', () => {
+    const store = TestBed.inject(SettingsStore);
+    store.importTheme(mar);
+    TestBed.tick();
+    store.deleteTheme('Mar');
+    TestBed.tick();
+    expect(store.value().importedThemes).toEqual([]);
+    expect(store.value().activeTheme).toBe('');
+    expect(document.documentElement.style.getPropertyValue('--surface')).toBe('');
+  });
+
+  it('carregar descarta tema inválido salvo e seleção que não existe', () => {
+    localStorage.setItem(
+      'arauto.settings',
+      JSON.stringify({
+        importedThemes: [mar, { name: '', base: 'dark' }],
+        activeTheme: 'Ruim',
+      }),
+    );
+    const s = TestBed.inject(SettingsStore).value();
+    expect(s.importedThemes).toEqual([mar]);
+    expect(s.activeTheme).toBe('');
+  });
+
+  it('exportar sem tema importado devolve a base atual, sem sobrescritas', () => {
+    const store = TestBed.inject(SettingsStore);
+    store.update({ theme: 'light' });
+    expect(store.currentTheme()).toEqual({ name: 'Tema atual', base: 'light', tokens: {} });
   });
 });

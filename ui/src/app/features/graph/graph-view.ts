@@ -184,7 +184,10 @@ export class GraphView {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const colors = themeColors(canvas, this.settings.appliedTheme());
+      // Tema importado: as cores mudam com os tokens dele, não só com a base.
+      const active = this.settings.activeFile();
+      const key = `${this.settings.appliedTheme()}|${JSON.stringify(active?.tokens ?? {})}`;
+      const colors = themeColors(canvas, key);
       drawGraph(ctx, rows, {
         width,
         height,
@@ -295,11 +298,11 @@ export class GraphView {
   }
 }
 
-/** Cores do canvas lidas dos tokens CSS, guardadas por tema. */
+/** Cores do canvas lidas dos tokens CSS, guardadas por tema (base + tokens importados). */
 const colorCache = new Map<string, { surface: string; palette: string[] }>();
 
-function themeColors(el: Element, theme: string): { surface: string; palette: string[] } {
-  let colors = colorCache.get(theme);
+function themeColors(el: Element, key: string): { surface: string; palette: string[] } {
+  let colors = colorCache.get(key);
   if (!colors) {
     const style = getComputedStyle(el);
     colors = {
@@ -309,7 +312,7 @@ function themeColors(el: Element, theme: string): { surface: string; palette: st
         (_, i) => style.getPropertyValue(`--lane-${i}`).trim() || '#888',
       ),
     };
-    colorCache.set(theme, colors);
+    colorCache.set(key, colors);
   }
   return colors;
 }
