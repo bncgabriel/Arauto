@@ -85,6 +85,11 @@
         >
           <span class="dot" [style.background]="dot(r.name)"></span>
           <span class="label">{{ r.name }}</span>
+          @if (usedBy(r.name); as w) {
+            <span class="wt-tag" [title]="'Em uso na worktree ' + w.path">
+              em {{ worktreeLabel(w) }}
+            </span>
+          }
           <span class="track" [class.gone]="r.upstream_gone">
             @if (r.upstream_gone) {
               upstream apagado
@@ -237,6 +242,73 @@
             </div>
           }
         </div>
+      }
+    </details>
+    <details open>
+      <summary>
+        <span>Worktrees</span><span class="count">{{ worktrees().length }}</span>
+      </summary>
+      @for (w of worktrees(); track w.path) {
+        <div class="item" [class.head]="w.current" (contextmenu)="toggleMenu($event, w.path)">
+          <button
+            type="button"
+            class="name"
+            [disabled]="w.current || w.prunable"
+            (click)="openWorktree(w)"
+            [title]="
+              w.path +
+              (w.current ? '\nAberta nesta aba.' : '\nClique para abrir em nova aba.') +
+              (w.locked ? '\nTravada' + (w.lock_reason ? ': ' + w.lock_reason : '') : '') +
+              (w.prunable ? '\nPasta não encontrada.' : '')
+            "
+          >
+            <span class="label">{{ worktreeLabel(w) }}</span>
+            <span class="track" [class.gone]="w.prunable">
+              @if (w.prunable) {
+                órfã
+              } @else if (w.locked) {
+                travada
+              } @else {
+                {{ w.branch ?? (w.bare ? 'bare' : 'HEAD solto') }}
+              }
+            </span>
+          </button>
+          @if (!w.main && !w.current && !w.prunable) {
+            <button
+              type="button"
+              class="more"
+              aria-label="Ações da worktree"
+              (click)="toggleMenu($event, w.path)"
+            >
+              ⋯
+            </button>
+          }
+          @if (menu() === w.path) {
+            <div class="menu" role="menu">
+              @if (!w.prunable) {
+                <button type="button" role="menuitem" (click)="openWorktree(w)">
+                  Abrir em nova aba
+                </button>
+              }
+              @if (!w.main && !w.current && !w.prunable) {
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="danger-text"
+                  (click)="removeWorktree(w)"
+                >
+                  Remover…
+                </button>
+              }
+            </div>
+          }
+        </div>
+      }
+      <button type="button" class="add" (click)="addWorktree()">+ Nova worktree</button>
+      @if (orphans() > 0) {
+        <button type="button" class="add" (click)="pruneWorktrees()">
+          Limpar órfãs ({{ orphans() }})
+        </button>
       }
     </details>
   </section>

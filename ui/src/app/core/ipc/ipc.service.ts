@@ -47,6 +47,7 @@ import type { ResetMode } from './bindings/ResetMode';
 import type { SearchHit } from './bindings/SearchHit';
 import type { StashAction } from './bindings/StashAction';
 import type { UndoState } from './bindings/UndoState';
+import type { Worktree } from './bindings/Worktree';
 
 /**
  * Comandos do núcleo Rust: nome → argumentos e retorno. Toda chamada passa por
@@ -132,6 +133,13 @@ interface Commands {
   checkout: { args: R & { branch: string }; result: void };
   checkout_remote: { args: R & { branch: string }; result: void };
   checkout_detached: { args: R & { rev: string }; result: void };
+  worktrees: { args: R; result: Worktree[] };
+  worktree_add: {
+    args: R & { path: string; branch: string; new_branch: boolean };
+    result: void;
+  };
+  worktree_remove: { args: R & { path: string; force: boolean }; result: void };
+  worktree_prune: { args: R; result: void };
   create_branch: { args: R & { name: string; start: string; switch: boolean }; result: void };
   rename_branch: { args: R & { old: string; new: string }; result: void };
   delete_branch: { args: R & { name: string; force: boolean }; result: void };

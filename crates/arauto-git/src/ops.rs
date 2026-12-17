@@ -229,7 +229,10 @@ pub async fn last_message(git: &GitCli, repo: &Path) -> Result<String, AppError>
 }
 
 pub async fn checkout(git: &GitCli, repo: &Path, branch: &str) -> Result<(), AppError> {
-    git.write(repo, &["switch", arg(branch)?]).await.map(drop)
+    let branch = arg(branch)?;
+    // Branch aberta em outra worktree: mensagem com o caminho, não a do git.
+    crate::worktree::ensure_branch_free(git, repo, branch).await?;
+    git.write(repo, &["switch", branch]).await.map(drop)
 }
 
 /// Cria uma branch local que segue a remota (`origin/x` → `x`) e muda para ela.

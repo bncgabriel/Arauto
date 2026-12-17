@@ -2,20 +2,24 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 
 import type { RefInfo } from '../../core/ipc/bindings/RefInfo';
 import type { StashAction } from '../../core/ipc/bindings/StashAction';
 import type { StashInfo } from '../../core/ipc/bindings/StashInfo';
+import type { Worktree } from '../../core/ipc/bindings/Worktree';
 import { PipelinesStore } from '../../core/forge/pipelines.store';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { BranchDrag } from '../../core/repo/branch-drag';
 import { RepoStore } from '../../core/repo/repo.store';
 import { DialogService } from '../../core/ui/dialog.service';
 import { ProviderBadge, githubKind } from '../../core/ui/provider';
+import { branchInUse, defaultWorktreePath, inUseMessage, worktreeLabel } from './worktrees';
 
 @Component({
   selector: 'app-sidebar',
@@ -41,6 +45,110 @@ export class Sidebar {
   protected readonly remotes = computed(() => this.refs().filter((r) => r.kind === 'remote'));
   protected readonly tags = computed(() => this.refs().filter((r) => r.kind === 'tag'));
   protected readonly stashes = computed(() => this.store.status()?.stashes ?? []);
+
+  protected readonly worktrees = signal<Worktree[]>([]);
+  protected readonly orphans = computed(() => this.worktrees().filter((w) => w.prunable).length);
+  protected readonly worktreeLabel = worktreeLabel;
+
+  constructor() {
+    // A lista muda por ação daqui ou por fora (terminal); status e grafo avisam.
+    effect(() => {
+      this.store.repo();
+      this.store.status();
+      this.store.graphVersion();
+      untracked(() => void this.loadWorktrees());
+    });
+  }
+
+  /** Worktree que está com a branch aberta, quando não é esta pasta. */
+  protected usedBy(branch: string): Worktree | undefined {
+    return branchInUse(this.worktrees(), branch);
+  }
+
+  private async loadWorktrees(): Promise<void> {
+    const r = this.store.repo();
+    if (!r) {
+      this.worktrees.set([]);
+      return;
+    }
+    try {
+      const list = await this.ipc.call('worktrees', { repo: r.id });
+      if (this.store.repo()?.id === r.id) this.worktrees.set(list);
+    } catch {
+      if (this.store.repo()?.id === r.id) this.worktrees.set([]);
+    }
+  }
+
+  protected openWorktree(w: Worktree): void {
+    void this.store.open(w.path);
+  }
+
+  protected async addWorktree(): Promise<void> {
+    const repo = this.store.repo();
+    if (!repo) return;
+    const first = await this.dialogs.open({
+      title: 'Nova worktree',
+      message: 'Uma pasta a mais com outra branch, sem trocar a que está aberta aqui.',
+      fields: [{ label: 'Branch', placeholder: 'feature/minha-ideia' }],
+      checks: [
+        { label: 'Criar branch nova (a partir do HEAD)', value: true },
+        { label: 'Abrir em nova aba', value: true },
+      ],
+      confirmText: 'Continuar',
+    });
+    const branch = first?.values[0]?.trim();
+    if (!first || !branch) return;
+    const path = await this.dialogs.prompt(
+      'Pasta da worktree',
+      { label: 'Pasta', value: defaultWorktreePath(repo.path, branch) },
+      'Criar',
+    );
+    if (!path) return;
+    await this.store.run(() =>
+      this.ipc.call('worktree_add', {
+        repo: repo.id,
+        path,
+        branch,
+        new_branch: first.checks[0],
+      }),
+    );
+    if (this.store.error()) return;
+    await this.loadWorktrees();
+    const created = this.worktrees().find((w) => w.branch === branch);
+    if (first.checks[1] && created) await this.store.open(created.path);
+  }
+
+  protected async removeWorktree(w: Worktree): Promise<void> {
+    const r = await this.dialogs.open({
+      title: `Remover a worktree ${worktreeLabel(w)}?`,
+      message: `A pasta ${w.path} é apagada. A branch continua no repositório.`,
+      fields: [],
+      checks: [{ label: 'Forçar (perde alterações não commitadas)', value: false }],
+      confirmText: 'Remover',
+      danger: true,
+    });
+    if (!r) return;
+    const id = this.id();
+    await this.store.run(() =>
+      this.ipc.call('worktree_remove', { repo: id, path: w.path, force: r.checks[0] }),
+    );
+    if (this.store.error()) return;
+    if (this.store.tabs().some((t) => t.path === w.path)) await this.store.closeTab(w.path);
+    await this.loadWorktrees();
+  }
+
+  protected async pruneWorktrees(): Promise<void> {
+    const n = this.orphans();
+    const ok = await this.dialogs.confirm(
+      'Limpar worktrees órfãs?',
+      `${n} worktree${n === 1 ? ' perdeu' : 's perderam'} a pasta. Só o registro no git é apagado.`,
+      'Limpar',
+    );
+    if (!ok) return;
+    const id = this.id();
+    await this.store.run(() => this.ipc.call('worktree_prune', { repo: id }));
+    await this.loadWorktrees();
+  }
 
   /** Ref (nome completo) com o menu de ações aberto. */
   protected readonly menu = signal<string | undefined>(undefined);
@@ -85,6 +193,11 @@ export class Sidebar {
 
   protected switchTo(ref: RefInfo): void {
     const repo = this.id();
+    const other = ref.kind === 'local' ? this.usedBy(ref.name) : undefined;
+    if (other) {
+      this.store.error.set(inUseMessage(ref.name, other));
+      return;
+    }
     void this.store.run(() =>
       ref.kind === 'remote'
         ? this.ipc.call('checkout_remote', { repo, branch: ref.name })
